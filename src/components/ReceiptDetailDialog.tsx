@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import {
   Check,
   Copy,
@@ -16,10 +16,20 @@ import {
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { api } from "../../convex/_generated/api";
 import { Doc } from "../../convex/_generated/dataModel";
+import { COLLECTION_MODE_OPTIONS } from "@/lib/collectionModes";
 import { useDialogLightDismiss } from "@/lib/dialogLightDismiss";
 
 export type ReceiptWithUrl = Doc<"receipts"> & {
   imageUrl: string | null;
+  uploadedByName: string;
+  collectorName: string;
+  collectionType: string;
+  collectionMode: string;
+  uploadDate: string;
+  uploadDateDisplay: string;
+  uploadTime: string;
+  uploadTimeDisplay: string;
+  mainDbFlag: boolean;
 };
 
 interface ReceiptDetailDialogProps {
@@ -38,10 +48,20 @@ export function ReceiptDetailDialog({
 
   const updateReceipt = useMutation(api.receipts.updateReceipt);
   const deleteReceipt = useMutation(api.receipts.deleteReceipt);
+  const setMainDbFlagMutation = useMutation(api.receipts.setMainDbFlag);
+  const collectorOptions = useQuery(
+    api.collectors.listCollectorOptions,
+    receipt ? { token } : "skip"
+  );
+  const collectionTypeOptions = useQuery(
+    api.collectionOptions.listCollectionTypes,
+    receipt ? { token } : "skip"
+  );
 
   const [isEditing, setIsEditing] = useState(false);
   const [zoomed, setZoomed] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [togglingFlag, setTogglingFlag] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -59,6 +79,10 @@ export function ReceiptDetailDialog({
   const [loanNo, setLoanNo] = useState("");
   const [utr, setUtr] = useState("");
   const [pingDate, setPingDate] = useState("");
+  const [collectorName, setCollectorName] = useState("");
+  const [collectionType, setCollectionType] = useState("");
+  const [collectionMode, setCollectionMode] = useState("");
+  const [mainDbFlag, setMainDbFlag] = useState(false);
   const [notes, setNotes] = useState("");
 
   useDialogLightDismiss(dialogRef, !isEditing, onClose);
@@ -93,6 +117,10 @@ export function ReceiptDetailDialog({
     setLoanNo(receipt.loanNo ?? "");
     setUtr(receipt.utr ?? "");
     setPingDate(receipt.pingDateDisplay ?? receipt.receiptDateDisplay);
+    setCollectorName(receipt.collectorName ?? "");
+    setCollectionType(receipt.collectionType ?? "");
+    setCollectionMode(receipt.collectionMode ?? "");
+    setMainDbFlag(receipt.mainDbFlag ?? false);
     setNotes(receipt.notes ?? "");
   }, [receipt]);
 
@@ -111,6 +139,10 @@ export function ReceiptDetailDialog({
     e.preventDefault();
     if (!receipt) return;
     setErrorMsg(null);
+    if (!collectorName.trim()) {
+      setErrorMsg("Please select a Collector Name.");
+      return;
+    }
     setSaving(true);
     try {
       await updateReceipt({
@@ -127,6 +159,10 @@ export function ReceiptDetailDialog({
         loanNo: receiptType === "loan" ? loanNo : undefined,
         utr: receiptType === "loan" ? utr : undefined,
         pingDate: receiptType === "loan" ? pingDate : undefined,
+        collectorName: collectorName.trim(),
+        collectionType: collectionType.trim() || undefined,
+        collectionMode: collectionMode.trim() || undefined,
+        mainDbFlag,
         notes: notes || undefined,
       });
       setIsEditing(false);
@@ -136,6 +172,25 @@ export function ReceiptDetailDialog({
       );
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleToggleMainDbFlag() {
+    if (!receipt || togglingFlag) return;
+    setTogglingFlag(true);
+    setErrorMsg(null);
+    try {
+      await setMainDbFlagMutation({
+        token,
+        receiptId: receipt._id,
+        mainDbFlag: !receipt.mainDbFlag,
+      });
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Failed to update Main DB flag."
+      );
+    } finally {
+      setTogglingFlag(false);
     }
   }
 
@@ -490,6 +545,115 @@ export function ReceiptDetailDialog({
                   </div>
                 )}
 
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="ed-collection-type"
+                      className="block text-xs font-semibold text-[var(--ink-secondary)] mb-1"
+                    >
+                      Collection Type
+                    </label>
+                    <select
+                      id="ed-collection-type"
+                      value={collectionType}
+                      onChange={(e) => setCollectionType(e.target.value)}
+                      className="field-input"
+                    >
+                      <option value="">Select collection type...</option>
+                      {collectionType &&
+                        !(collectionTypeOptions ?? []).includes(
+                          collectionType
+                        ) && (
+                          <option value={collectionType}>
+                            {collectionType}
+                          </option>
+                        )}
+                      {(collectionTypeOptions ?? []).map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="ed-collection-mode"
+                      className="block text-xs font-semibold text-[var(--ink-secondary)] mb-1"
+                    >
+                      Collection Mode
+                    </label>
+                    <select
+                      id="ed-collection-mode"
+                      value={collectionMode}
+                      onChange={(e) => setCollectionMode(e.target.value)}
+                      className="field-input"
+                    >
+                      <option value="">Select collection mode...</option>
+                      {collectionMode &&
+                        !COLLECTION_MODE_OPTIONS.includes(
+                          collectionMode as (typeof COLLECTION_MODE_OPTIONS)[number]
+                        ) && (
+                          <option value={collectionMode}>
+                            {collectionMode}
+                          </option>
+                        )}
+                      {COLLECTION_MODE_OPTIONS.map((mode) => (
+                        <option key={mode} value={mode}>
+                          {mode}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="ed-collector"
+                      className="block text-xs font-semibold text-[var(--ink-secondary)] mb-1"
+                    >
+                      Collector Name *
+                    </label>
+                    <select
+                      id="ed-collector"
+                      required
+                      value={collectorName}
+                      onChange={(e) => setCollectorName(e.target.value)}
+                      className="field-input"
+                    >
+                      <option value="">Select collector...</option>
+                      {collectorName &&
+                        !(collectorOptions ?? []).includes(collectorName) && (
+                          <option value={collectorName}>{collectorName}</option>
+                        )}
+                      {(collectorOptions ?? []).map((name) => (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="ed-main-db-flag"
+                      className="block text-xs font-semibold text-[var(--ink-secondary)] mb-1"
+                    >
+                      Main Database Flag
+                    </label>
+                    <select
+                      id="ed-main-db-flag"
+                      value={mainDbFlag ? "yes" : "no"}
+                      onChange={(e) => setMainDbFlag(e.target.value === "yes")}
+                      className="field-input"
+                    >
+                      <option value="no">No (Pending)</option>
+                      <option value="yes">Yes (Entered in Main DB)</option>
+                    </select>
+                  </div>
+                </div>
+
                 <div>
                   <label
                     htmlFor="ed-notes"
@@ -540,7 +704,7 @@ export function ReceiptDetailDialog({
               </form>
             ) : (
               <div className="space-y-4">
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4 flex items-center justify-between">
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <p className="text-xs font-medium text-[var(--ink-muted)]">
                       {isCollector ? "Amount Received" : "Bill Amount"}
@@ -549,91 +713,106 @@ export function ReceiptDetailDialog({
                       ₹ {receipt.amountFormatted}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => copyValue("amount", String(receipt.amount))}
-                    className="px-3 min-h-9 rounded-md border border-[var(--border-subtle)] bg-white text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    {copiedKey === "amount" ? (
-                      <Check
-                        className="w-3.5 h-3.5 text-[var(--accent)]"
-                        aria-hidden="true"
-                      />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                    )}
-                    {copiedKey === "amount" ? "Copied" : "Copy"}
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={togglingFlag}
+                      onClick={handleToggleMainDbFlag}
+                      className={`px-3 min-h-9 rounded-md border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                        receipt.mainDbFlag
+                          ? "border-emerald-200 bg-[var(--stamp-bg)] text-[var(--stamp-ink)]"
+                          : "border-[var(--border-strong)] bg-white text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                      }`}
+                    >
+                      Main DB: {receipt.mainDbFlag ? "Yes" : "No"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => copyValue("amount", String(receipt.amount))}
+                      className="px-3 min-h-9 rounded-md border border-[var(--border-subtle)] bg-white text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {copiedKey === "amount" ? (
+                        <Check
+                          className="w-3.5 h-3.5 text-[var(--accent)]"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
+                      {copiedKey === "amount" ? "Copied" : "Copy"}
+                    </button>
+                  </div>
                 </div>
 
                 <dl className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-white">
                   <DetailRow
-                    label={isCollector ? "Name" : "Customer Name"}
+                    label="Customer Name"
                     value={receipt.customerName}
                     copyKey="name"
                     copiedKey={copiedKey}
                     onCopy={copyValue}
                   />
 
-                  {isCollector ? (
-                    <>
-                      <DetailRow
-                        label="Account No"
-                        value={receipt.accountNo ?? "—"}
-                        mono
-                        copyKey="accountNo"
-                        copiedKey={copiedKey}
-                        onCopy={copyValue}
-                      />
-                      <DetailRow
-                        label="Receipt No"
-                        value={receipt.receiptNo ?? "—"}
-                        mono
-                        copyKey="receiptNo"
-                        copiedKey={copiedKey}
-                        onCopy={copyValue}
-                      />
-                      <DetailRow
-                        label="Date"
-                        value={`${receipt.receiptDateDisplay} (${receipt.receiptDate})`}
-                        mono
-                      />
-                      <DetailRow
-                        label="Time"
-                        value={`${receipt.receiptTimeDisplay} (${receipt.receiptTime})`}
-                        mono
-                      />
-                    </>
-                  ) : (
-                    <>
-                      <DetailRow
-                        label="Loan No"
-                        value={receipt.loanNo ?? "—"}
-                        mono
-                        copyKey="loanNo"
-                        copiedKey={copiedKey}
-                        onCopy={copyValue}
-                      />
-                      <DetailRow
-                        label="UTR"
-                        value={receipt.utr ?? "—"}
-                        mono
-                        copyKey="utr"
-                        copiedKey={copiedKey}
-                        onCopy={copyValue}
-                      />
-                      <DetailRow
-                        label="Ping Date"
-                        value={`${receipt.pingDateDisplay ?? receipt.receiptDateDisplay} (${receipt.pingDate ?? receipt.receiptDate})`}
-                        mono
-                      />
-                      <DetailRow
-                        label="Time"
-                        value={`${receipt.receiptTimeDisplay} (${receipt.receiptTime})`}
-                        mono
-                      />
-                    </>
-                  )}
+                  <DetailRow
+                    label={isCollector ? "LAN / Account No" : "LAN (Loan No)"}
+                    value={
+                      isCollector
+                        ? receipt.accountNo ?? "—"
+                        : receipt.loanNo ?? "—"
+                    }
+                    mono
+                    copyKey="lan"
+                    copiedKey={copiedKey}
+                    onCopy={copyValue}
+                  />
+
+                  <DetailRow
+                    label={isCollector ? "Receipt No" : "UTR Number"}
+                    value={
+                      isCollector ? receipt.receiptNo ?? "—" : receipt.utr ?? "—"
+                    }
+                    mono
+                    copyKey="ref"
+                    copiedKey={copiedKey}
+                    onCopy={copyValue}
+                  />
+
+                  <DetailRow
+                    label={isCollector ? "Receipt Date" : "Ping / Receipt Date"}
+                    value={`${receipt.receiptDateDisplay} (${receipt.receiptDate})`}
+                    mono
+                  />
+                  <DetailRow
+                    label="Receipt Time"
+                    value={`${receipt.receiptTimeDisplay} (${receipt.receiptTime})`}
+                    mono
+                  />
+                  <DetailRow
+                    label="Upload Date"
+                    value={`${receipt.uploadDateDisplay} (${receipt.uploadDate})`}
+                    mono
+                  />
+                  <DetailRow
+                    label="Upload Time"
+                    value={`${receipt.uploadTimeDisplay} (${receipt.uploadTime})`}
+                    mono
+                  />
+                  <DetailRow
+                    label="Collector Name"
+                    value={receipt.collectorName || "—"}
+                  />
+                  <DetailRow
+                    label="Collection Type"
+                    value={receipt.collectionType || "—"}
+                  />
+                  <DetailRow
+                    label="Collection Mode"
+                    value={receipt.collectionMode || "—"}
+                  />
+                  <DetailRow
+                    label="Employee Name"
+                    value={`${receipt.uploadedByName} (@${receipt.uploadedByUsername})`}
+                  />
 
                   {receipt.notes && (
                     <DetailRow label="Notes" value={receipt.notes} />

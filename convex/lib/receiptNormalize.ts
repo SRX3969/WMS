@@ -158,6 +158,41 @@ function formatTime12h(hour24: number, minute: number): string {
   return `${pad2(h12)}:${pad2(minute)} ${meridiem}`;
 }
 
+function formatTime12hWithSeconds(
+  hour24: number,
+  minute: number,
+  second: number
+): string {
+  const meridiem = hour24 >= 12 ? "PM" : "AM";
+  const h12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+  return `${pad2(h12)}:${pad2(minute)}:${pad2(second)} ${meridiem}`;
+}
+
+/**
+ * Formats an epoch timestamp (ms) into deterministic IST (+05:30) date and precise time.
+ */
+export function formatIstFromEpochMs(epochMs: number): {
+  iso: string;
+  display: string;
+  hhmmss: string;
+  timeDisplay: string;
+} {
+  const ist = new Date(epochMs + 330 * 60 * 1000);
+  const year = ist.getUTCFullYear();
+  const month = ist.getUTCMonth() + 1;
+  const day = ist.getUTCDate();
+  const hour = ist.getUTCHours();
+  const minute = ist.getUTCMinutes();
+  const second = ist.getUTCSeconds();
+
+  return {
+    iso: `${year}-${pad2(month)}-${pad2(day)}`,
+    display: `${pad2(day)}/${pad2(month)}/${String(year).slice(-2)}`,
+    hhmmss: `${pad2(hour)}:${pad2(minute)}:${pad2(second)}`,
+    timeDisplay: formatTime12hWithSeconds(hour, minute, second),
+  };
+}
+
 export function parseAmount(raw: string | number): {
   value: number;
   formatted: string;

@@ -5,6 +5,7 @@ import { requireSessionUser } from "./auth";
 import {
   buildSearchText,
   computeReceiptDedupeKey,
+  formatIstFromEpochMs,
   normalizeDate,
   normalizeTime,
   parseAmount,
@@ -97,6 +98,12 @@ export const createReceipt = mutation({
     utr: v.optional(v.string()),
     pingDate: v.optional(v.string()),
 
+    // Collector, Collection Type/Mode & Main DB Flag
+    collectorName: v.optional(v.string()),
+    collectionType: v.optional(v.string()),
+    collectionMode: v.optional(v.string()),
+    mainDbFlag: v.optional(v.boolean()),
+
     // File & OCR metadata
     storageId: v.id("_storage"),
     fileName: v.string(),
@@ -113,6 +120,21 @@ export const createReceipt = mutation({
     const customerName = args.customerName.trim();
     if (!customerName) {
       throw new Error("Customer / Name is required.");
+    }
+
+    const collectorName = args.collectorName?.trim() || "";
+    if (!collectorName) {
+      throw new Error("Collector Name is required.");
+    }
+
+    const collectionMode = args.collectionMode?.trim() || "";
+    if (!collectionMode) {
+      throw new Error("Collection Mode is required.");
+    }
+
+    const collectionType = args.collectionType?.trim() || "";
+    if (!collectionType) {
+      throw new Error("Collection Type is required.");
     }
 
     const parsedAmount = parseAmount(args.amount);
@@ -148,6 +170,8 @@ export const createReceipt = mutation({
       normalizedTime.hhmm
     );
     const now = Date.now();
+    const uploadIst = formatIstFromEpochMs(now);
+    const mainDbFlag = args.mainDbFlag ?? false;
 
     const accountNo = args.accountNo?.trim() || undefined;
     const receiptNo = args.receiptNo?.trim() || undefined;
@@ -189,6 +213,10 @@ export const createReceipt = mutation({
       normalizedPrimaryDate.display,
       normalizedTime.hhmm,
       normalizedTime.display,
+      uploadIst.iso,
+      uploadIst.display,
+      uploadIst.hhmmss,
+      uploadIst.timeDisplay,
       accountNo,
       receiptNo,
       statusBadge,
@@ -197,6 +225,10 @@ export const createReceipt = mutation({
       pingDateDisplay,
       notes,
       user.username,
+      user.displayName,
+      collectorName,
+      collectionType,
+      collectionMode,
     ]);
 
     const id = await ctx.db.insert("receipts", {
@@ -224,6 +256,15 @@ export const createReceipt = mutation({
       notes,
       uploadedBy: user._id,
       uploadedByUsername: user.username,
+      uploadedByName: user.displayName,
+      collectorName,
+      collectionType,
+      collectionMode,
+      uploadDate: uploadIst.iso,
+      uploadDateDisplay: uploadIst.display,
+      uploadTime: uploadIst.hhmmss,
+      uploadTimeDisplay: uploadIst.timeDisplay,
+      mainDbFlag,
       searchText,
       dedupeKey,
       createdAt: now,
@@ -249,19 +290,43 @@ export const updateReceipt = mutation({
     loanNo: v.optional(v.string()),
     utr: v.optional(v.string()),
     pingDate: v.optional(v.string()),
+    collectorName: v.optional(v.string()),
+    collectionType: v.optional(v.string()),
+    collectionMode: v.optional(v.string()),
+    mainDbFlag: v.optional(v.boolean()),
     notes: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    await requireSessionUser(ctx, args.token);
-    const existing = await ctx.db.get(args.receiptId);
+    const actor = await requireSessionUser(ctx, args.token);
+    const existing = await ctx.db.get("receipts", args.receiptId);
     if (!existing) {
       throw new Error("Receipt not found.");
+    }
+    if (actor.role !== "admin" && existing.uploadedBy !== actor._id) {
+      throw new Error("You can only edit receipts you uploaded.");
     }
 
     const customerName = args.customerName.trim();
     if (!customerName) {
       throw new Error("Customer / Name is required.");
     }
+
+    const collectorName =
+      args.collectorName !== undefined
+        ? args.collectorName.trim()
+        : existing.collectorName ?? "";
+    if (!collectorName) {
+      throw new Error("Collector Name is required.");
+    }
+
+    const collectionType =
+      args.collectionType !== undefined
+        ? args.collectionType.trim() || undefined
+        : existing.collectionType;
+    const collectionMode =
+      args.collectionMode !== undefined
+        ? args.collectionMode.trim() || undefined
+        : existing.collectionMode;
 
     const parsedAmount = parseAmount(args.amount);
     const normalizedTime = normalizeTime(args.time);
@@ -332,6 +397,18 @@ export const updateReceipt = mutation({
       );
     }
 
+    const uploadIst = formatIstFromEpochMs(existing.createdAt);
+    const uploader = await ctx.db.get("users", existing.uploadedBy);
+    const uploadedByName =
+      existing.uploadedByName ??
+      uploader?.displayName ??
+      existing.uploadedByUsername;
+    const uploadDate = existing.uploadDate ?? uploadIst.iso;
+    const uploadDateDisplay = existing.uploadDateDisplay ?? uploadIst.display;
+    const uploadTime = existing.uploadTime ?? uploadIst.hhmmss;
+    const uploadTimeDisplay = existing.uploadTimeDisplay ?? uploadIst.timeDisplay;
+    const mainDbFlag = args.mainDbFlag ?? existing.mainDbFlag ?? false;
+
     const searchText = buildSearchText([
       customerName,
       parsedAmount.value,
@@ -340,6 +417,10 @@ export const updateReceipt = mutation({
       normalizedPrimaryDate.display,
       normalizedTime.hhmm,
       normalizedTime.display,
+      uploadDate,
+      uploadDateDisplay,
+      uploadTime,
+      uploadTimeDisplay,
       accountNo,
       receiptNo,
       statusBadge,
@@ -348,9 +429,13 @@ export const updateReceipt = mutation({
       pingDateDisplay,
       notes,
       existing.uploadedByUsername,
+      uploadedByName,
+      collectorName,
+      collectionType,
+      collectionMode,
     ]);
 
-    await ctx.db.patch(args.receiptId, {
+    await ctx.db.patch("receipts", args.receiptId, {
       receiptType: args.receiptType,
       customerName,
       amount: parsedAmount.value,
@@ -368,8 +453,39 @@ export const updateReceipt = mutation({
       pingDate: pingDateIso,
       pingDateDisplay,
       notes,
+      uploadedByName,
+      collectorName,
+      collectionType,
+      collectionMode,
+      uploadDate,
+      uploadDateDisplay,
+      uploadTime,
+      uploadTimeDisplay,
+      mainDbFlag,
       searchText,
       dedupeKey,
+      updatedAt: Date.now(),
+    });
+  },
+});
+
+export const setMainDbFlag = mutation({
+  args: {
+    token: v.string(),
+    receiptId: v.id("receipts"),
+    mainDbFlag: v.boolean(),
+  },
+  handler: async (ctx, args) => {
+    const actor = await requireSessionUser(ctx, args.token);
+    const existing = await ctx.db.get("receipts", args.receiptId);
+    if (!existing) {
+      throw new Error("Receipt not found.");
+    }
+    if (actor.role !== "admin" && existing.uploadedBy !== actor._id) {
+      throw new Error("You can only update receipts you uploaded.");
+    }
+    await ctx.db.patch("receipts", args.receiptId, {
+      mainDbFlag: args.mainDbFlag,
       updatedAt: Date.now(),
     });
   },
@@ -381,13 +497,16 @@ export const deleteReceipt = mutation({
     receiptId: v.id("receipts"),
   },
   handler: async (ctx, args) => {
-    await requireSessionUser(ctx, args.token);
-    const existing = await ctx.db.get(args.receiptId);
+    const actor = await requireSessionUser(ctx, args.token);
+    const existing = await ctx.db.get("receipts", args.receiptId);
     if (!existing) {
       throw new Error("Receipt not found.");
     }
+    if (actor.role !== "admin" && existing.uploadedBy !== actor._id) {
+      throw new Error("You can only delete receipts you uploaded.");
+    }
     await ctx.storage.delete(existing.storageId);
-    await ctx.db.delete(args.receiptId);
+    await ctx.db.delete("receipts", args.receiptId);
   },
 });
 
@@ -397,30 +516,55 @@ export const listReceipts = query({
     receiptType: v.optional(
       v.union(v.literal("all"), v.literal("collector"), v.literal("loan"))
     ),
+    uploadedByFilter: v.optional(v.id("users")),
     searchQuery: v.optional(v.string()),
+    dateField: v.optional(v.union(v.literal("upload"), v.literal("receipt"))),
     dateFrom: v.optional(v.string()),
     dateTo: v.optional(v.string()),
     timeFrom: v.optional(v.string()),
     timeTo: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    await requireSessionUser(ctx, args.token);
+    const actor = await requireSessionUser(ctx, args.token);
 
     const typeFilter = args.receiptType ?? "all";
-    const rows =
-      typeFilter === "all"
-        ? await ctx.db
+    const targetUserId =
+      actor.role === "admin" ? args.uploadedByFilter : actor._id;
+
+    const [rawRows, users] = await Promise.all([
+      targetUserId
+        ? ctx.db
             .query("receipts")
-            .withIndex("by_timestampMs")
+            .withIndex("by_uploadedBy_createdAt", (q) =>
+              q.eq("uploadedBy", targetUserId)
+            )
             .order("desc")
             .collect()
-        : await ctx.db
+        : typeFilter === "all"
+        ? ctx.db
             .query("receipts")
-            .withIndex("by_receiptType_timestampMs", (q) =>
+            .withIndex("by_createdAt")
+            .order("desc")
+            .collect()
+        : ctx.db
+            .query("receipts")
+            .withIndex("by_receiptType_createdAt", (q) =>
               q.eq("receiptType", typeFilter)
             )
             .order("desc")
-            .collect();
+            .collect(),
+      ctx.db.query("users").collect(),
+    ]);
+
+    const rows =
+      targetUserId && typeFilter !== "all"
+        ? rawRows.filter((r) => r.receiptType === typeFilter)
+        : rawRows;
+
+    const userDisplayMap = new Map<Id<"users">, string>();
+    for (const u of users) {
+      userDisplayMap.set(u._id, u.displayName);
+    }
 
     const tokens = (args.searchQuery ?? "")
       .trim()
@@ -428,35 +572,73 @@ export const listReceipts = query({
       .split(/\s+/)
       .filter(Boolean);
 
+    const filterByReceipt = args.dateField === "receipt";
     const dateFrom = args.dateFrom?.trim() || "";
     const dateTo = args.dateTo?.trim() || "";
-    const timeFrom = args.timeFrom?.trim() || "";
-    const timeTo = args.timeTo?.trim() || "";
+    const rawTimeFrom = args.timeFrom?.trim() || "";
+    const rawTimeTo = args.timeTo?.trim() || "";
+    const timeFrom = rawTimeFrom.length === 5 ? `${rawTimeFrom}:00` : rawTimeFrom;
+    const timeTo = rawTimeTo.length === 5 ? `${rawTimeTo}:59` : rawTimeTo;
 
-    const filtered = rows.filter((item) => {
-      if (dateFrom && item.receiptDate < dateFrom) return false;
-      if (dateTo && item.receiptDate > dateTo) return false;
+    const enriched = rows.map((item) => {
+      const uploadIst = formatIstFromEpochMs(item.createdAt);
+      const uploadedByName =
+        item.uploadedByName ??
+        userDisplayMap.get(item.uploadedBy) ??
+        item.uploadedByUsername;
+      const collectorName = item.collectorName ?? "";
+      const collectionType = item.collectionType ?? "";
+      const collectionMode = item.collectionMode ?? "";
+      const uploadDate = item.uploadDate ?? uploadIst.iso;
+      const uploadDateDisplay = item.uploadDateDisplay ?? uploadIst.display;
+      const uploadTime = item.uploadTime ?? uploadIst.hhmmss;
+      const uploadTimeDisplay = item.uploadTimeDisplay ?? uploadIst.timeDisplay;
+      const mainDbFlag = item.mainDbFlag ?? false;
+
+      return {
+        ...item,
+        uploadedByName,
+        collectorName,
+        collectionType,
+        collectionMode,
+        uploadDate,
+        uploadDateDisplay,
+        uploadTime,
+        uploadTimeDisplay,
+        mainDbFlag,
+      };
+    });
+
+    const filtered = enriched.filter((item) => {
+      const targetDate = filterByReceipt ? item.receiptDate : item.uploadDate;
+      const targetTime = filterByReceipt
+        ? `${item.receiptTime}:00`
+        : item.uploadTime;
+
+      if (dateFrom && targetDate < dateFrom) return false;
+      if (dateTo && targetDate > dateTo) return false;
 
       if (timeFrom && timeTo) {
         if (timeFrom <= timeTo) {
-          if (item.receiptTime < timeFrom || item.receiptTime > timeTo) {
+          if (targetTime < timeFrom || targetTime > timeTo) {
             return false;
           }
         } else {
           // Overnight window e.g. 22:00 -> 04:00
-          if (item.receiptTime < timeFrom && item.receiptTime > timeTo) {
+          if (targetTime < timeFrom && targetTime > timeTo) {
             return false;
           }
         }
-      } else if (timeFrom && item.receiptTime < timeFrom) {
+      } else if (timeFrom && targetTime < timeFrom) {
         return false;
-      } else if (timeTo && item.receiptTime > timeTo) {
+      } else if (timeTo && targetTime > timeTo) {
         return false;
       }
 
       if (tokens.length > 0) {
+        const fallbackSearch = `${item.searchText} ${item.uploadedByName.toLowerCase()} ${item.collectorName.toLowerCase()} ${item.collectionType.toLowerCase()} ${item.collectionMode.toLowerCase()} ${item.uploadDate} ${item.uploadDateDisplay} ${item.uploadTime} ${item.uploadTimeDisplay.toLowerCase()}`;
         for (const t of tokens) {
-          if (!item.searchText.includes(t)) return false;
+          if (!fallbackSearch.includes(t)) return false;
         }
       }
       return true;
@@ -487,6 +669,104 @@ export const listReceipts = query({
         loanCount,
       },
     };
+  },
+});
+
+export const getUserActivitySummary = query({
+  args: {
+    token: v.string(),
+    todayIso: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const actor = await requireSessionUser(ctx, args.token);
+    if (actor.role !== "admin") {
+      throw new Error("Admin access required.");
+    }
+
+    const [users, receipts] = await Promise.all([
+      ctx.db.query("users").collect(),
+      ctx.db.query("receipts").withIndex("by_createdAt").order("desc").collect(),
+    ]);
+
+    type Acc = {
+      totalCount: number;
+      collectorCount: number;
+      loanCount: number;
+      totalAmount: number;
+      todayCount: number;
+      todayAmount: number;
+      mainDbYesCount: number;
+      mainDbPendingCount: number;
+      lastUploadAt: number | null;
+      lastUploadDateDisplay: string;
+      lastUploadTimeDisplay: string;
+    };
+
+    const byUser = new Map<Id<"users">, Acc>();
+    for (const u of users) {
+      byUser.set(u._id, {
+        totalCount: 0,
+        collectorCount: 0,
+        loanCount: 0,
+        totalAmount: 0,
+        todayCount: 0,
+        todayAmount: 0,
+        mainDbYesCount: 0,
+        mainDbPendingCount: 0,
+        lastUploadAt: null,
+        lastUploadDateDisplay: "",
+        lastUploadTimeDisplay: "",
+      });
+    }
+
+    for (const r of receipts) {
+      const acc = byUser.get(r.uploadedBy);
+      if (!acc) continue;
+      const uploadIst = formatIstFromEpochMs(r.createdAt);
+      const uploadDate = r.uploadDate ?? uploadIst.iso;
+      const uploadDateDisplay = r.uploadDateDisplay ?? uploadIst.display;
+      const uploadTimeDisplay = r.uploadTimeDisplay ?? uploadIst.timeDisplay;
+
+      acc.totalCount += 1;
+      acc.totalAmount += r.amount;
+      if (r.receiptType === "collector") acc.collectorCount += 1;
+      else acc.loanCount += 1;
+
+      if (uploadDate === args.todayIso) {
+        acc.todayCount += 1;
+        acc.todayAmount += r.amount;
+      }
+
+      if (r.mainDbFlag) acc.mainDbYesCount += 1;
+      else acc.mainDbPendingCount += 1;
+
+      if (acc.lastUploadAt === null || r.createdAt > acc.lastUploadAt) {
+        acc.lastUploadAt = r.createdAt;
+        acc.lastUploadDateDisplay = uploadDateDisplay;
+        acc.lastUploadTimeDisplay = uploadTimeDisplay;
+      }
+    }
+
+    return users
+      .sort((a, b) => {
+        const aTime = byUser.get(a._id)?.lastUploadAt ?? 0;
+        const bTime = byUser.get(b._id)?.lastUploadAt ?? 0;
+        if (bTime !== aTime) return bTime - aTime;
+        return a.createdAt - b.createdAt;
+      })
+      .map((u) => {
+        const stats = byUser.get(u._id)!;
+        return {
+          _id: u._id,
+          username: u.username,
+          displayName: u.displayName,
+          employeeId: u.employeeId ?? "",
+          amrId: u.amrId ?? "",
+          role: u.role,
+          active: u.active,
+          ...stats,
+        };
+      });
   },
 });
 
@@ -591,7 +871,78 @@ export const backfillDedupeKeys = mutation({
           loanNo: row.loanNo,
           utr: row.utr,
         });
-        await ctx.db.patch(row._id, { dedupeKey: key });
+        await ctx.db.patch("receipts", row._id, { dedupeKey: key });
+        updated++;
+      }
+    }
+    return { total: all.length, updated };
+  },
+});
+
+export const backfillUploadMetadata = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const [all, users] = await Promise.all([
+      ctx.db.query("receipts").collect(),
+      ctx.db.query("users").collect(),
+    ]);
+    const userDisplayMap = new Map<Id<"users">, string>();
+    for (const u of users) {
+      userDisplayMap.set(u._id, u.displayName);
+    }
+
+    let updated = 0;
+    for (const row of all) {
+      const uploadIst = formatIstFromEpochMs(row.createdAt);
+      const uploadedByName =
+        row.uploadedByName ??
+        userDisplayMap.get(row.uploadedBy) ??
+        row.uploadedByUsername;
+      const uploadDate = row.uploadDate ?? uploadIst.iso;
+      const uploadDateDisplay = row.uploadDateDisplay ?? uploadIst.display;
+      const uploadTime = row.uploadTime ?? uploadIst.hhmmss;
+      const uploadTimeDisplay = row.uploadTimeDisplay ?? uploadIst.timeDisplay;
+      const mainDbFlag = row.mainDbFlag ?? false;
+
+      if (
+        row.uploadedByName === undefined ||
+        row.uploadDate === undefined ||
+        row.uploadTime === undefined ||
+        row.mainDbFlag === undefined
+      ) {
+        const searchText = buildSearchText([
+          row.customerName,
+          row.amount,
+          row.amountFormatted,
+          row.receiptDate,
+          row.receiptDateDisplay,
+          row.receiptTime,
+          row.receiptTimeDisplay,
+          uploadDate,
+          uploadDateDisplay,
+          uploadTime,
+          uploadTimeDisplay,
+          row.accountNo,
+          row.receiptNo,
+          row.statusBadge,
+          row.loanNo,
+          row.utr,
+          row.pingDateDisplay,
+          row.notes,
+          row.uploadedByUsername,
+          uploadedByName,
+          row.collectorName,
+        ]);
+
+        await ctx.db.patch("receipts", row._id, {
+          uploadedByName,
+          uploadDate,
+          uploadDateDisplay,
+          uploadTime,
+          uploadTimeDisplay,
+          mainDbFlag,
+          searchText,
+        });
         updated++;
       }
     }

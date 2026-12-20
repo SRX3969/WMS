@@ -25,8 +25,24 @@ export function AdminUsersDialog({
     api.auth.listCompanyUsers,
     open ? { token } : "skip"
   );
+  const collectors = useQuery(
+    api.collectors.listCollectorsAdmin,
+    open ? { token } : "skip"
+  );
+  const collectionTypes = useQuery(
+    api.collectionOptions.listCollectionTypesAdmin,
+    open ? { token } : "skip"
+  );
   const createUser = useMutation(api.auth.createCompanyUser);
   const toggleActive = useMutation(api.auth.toggleUserActive);
+  const addCollector = useMutation(api.collectors.addCollector);
+  const toggleCollector = useMutation(api.collectors.toggleCollectorActive);
+  const addCollectionType = useMutation(
+    api.collectionOptions.addCollectionType
+  );
+  const toggleCollectionType = useMutation(
+    api.collectionOptions.toggleCollectionTypeActive
+  );
 
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -34,6 +50,16 @@ export function AdminUsersDialog({
   const [role, setRole] = useState<"staff" | "admin">("staff");
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [collectorNameInput, setCollectorNameInput] = useState("");
+  const [addingCollector, setAddingCollector] = useState(false);
+  const [collectorError, setCollectorError] = useState<string | null>(null);
+
+  const [collectionTypeInput, setCollectionTypeInput] = useState("");
+  const [addingCollectionType, setAddingCollectionType] = useState(false);
+  const [collectionTypeError, setCollectionTypeError] = useState<string | null>(
+    null
+  );
 
   useDialogLightDismiss(dialogRef, open, onClose);
 
@@ -73,6 +99,44 @@ export function AdminUsersDialog({
       );
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleAddCollector(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setCollectorError(null);
+    setAddingCollector(true);
+    try {
+      await addCollector({
+        token,
+        name: collectorNameInput,
+      });
+      setCollectorNameInput("");
+    } catch (err) {
+      setCollectorError(
+        err instanceof Error ? err.message : "Could not add collector."
+      );
+    } finally {
+      setAddingCollector(false);
+    }
+  }
+
+  async function handleAddCollectionType(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setCollectionTypeError(null);
+    setAddingCollectionType(true);
+    try {
+      await addCollectionType({
+        token,
+        name: collectionTypeInput,
+      });
+      setCollectionTypeInput("");
+    } catch (err) {
+      setCollectionTypeError(
+        err instanceof Error ? err.message : "Could not add collection type."
+      );
+    } finally {
+      setAddingCollectionType(false);
     }
   }
 
@@ -265,6 +329,170 @@ export function AdminUsersDialog({
                       {u.active ? "Disable" : "Enable"}
                     </button>
                   )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        {/* Collector Name Dropdown Directory */}
+        <div className="pt-4 border-t border-[var(--border-subtle)] space-y-3">
+          <div>
+            <h2 className="text-sm font-bold text-[var(--ink-primary)]">
+              Collector Dropdown Names
+            </h2>
+            <p className="text-xs text-[var(--ink-muted)]">
+              Active team accounts above appear in the Collector dropdown automatically. Add extra field collector names here if they do not have a login.
+            </p>
+          </div>
+
+          <form onSubmit={handleAddCollector} className="flex gap-2">
+            <label htmlFor="new-collector-name" className="visually-hidden">
+              Collector Name
+            </label>
+            <input
+              id="new-collector-name"
+              type="text"
+              required
+              minLength={2}
+              value={collectorNameInput}
+              onChange={(e) => setCollectorNameInput(e.target.value)}
+              className="field-input flex-1"
+              placeholder="e.g. Rajesh Kumar"
+            />
+            <button
+              type="submit"
+              disabled={addingCollector}
+              className="px-4 min-h-11 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+            >
+              {addingCollector && (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              )}
+              Add Collector
+            </button>
+          </form>
+
+          {collectorError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-red-200 bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger)]"
+            >
+              {collectorError}
+            </div>
+          )}
+
+          {collectors && collectors.length > 0 && (
+            <ul className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-white">
+              {collectors.map((c) => (
+                <li
+                  key={c._id}
+                  className="px-4 py-2.5 flex items-center justify-between gap-3"
+                >
+                  <span className="text-sm font-medium text-[var(--ink-primary)] truncate">
+                    {c.name}{" "}
+                    <span className="text-xs text-[var(--ink-muted)]">
+                      ({c.active ? "Active" : "Hidden"})
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void toggleCollector({
+                        token,
+                        collectorId: c._id,
+                        active: !c.active,
+                      })
+                    }
+                    className={`px-3 min-h-8 rounded-md border text-xs font-semibold cursor-pointer ${
+                      c.active
+                        ? "border-red-200 text-[var(--danger)] hover:bg-[var(--danger-bg)]"
+                        : "border-blue-200 text-[var(--accent-ink)] hover:bg-[var(--accent-soft)]"
+                    }`}
+                  >
+                    {c.active ? "Hide" : "Activate"}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        {/* Collection Type Dropdown Options */}
+        <div className="pt-4 border-t border-[var(--border-subtle)] space-y-3">
+          <div>
+            <h2 className="text-sm font-bold text-[var(--ink-primary)]">
+              Select Collection Type Options
+            </h2>
+            <p className="text-xs text-[var(--ink-muted)]">
+              Manage the clickable dropdown options shown under &ldquo;Select Collection Type&rdquo; on the Upload Receipt screen.
+            </p>
+          </div>
+
+          <form onSubmit={handleAddCollectionType} className="flex gap-2">
+            <label htmlFor="new-collection-type" className="visually-hidden">
+              Collection Type Option
+            </label>
+            <input
+              id="new-collection-type"
+              type="text"
+              required
+              minLength={2}
+              value={collectionTypeInput}
+              onChange={(e) => setCollectionTypeInput(e.target.value)}
+              className="field-input flex-1"
+              placeholder="e.g. EMI / FORECLOSURE / SETTLEMENT"
+            />
+            <button
+              type="submit"
+              disabled={addingCollectionType}
+              className="px-4 min-h-11 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+            >
+              {addingCollectionType && (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              )}
+              Add Type
+            </button>
+          </form>
+
+          {collectionTypeError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-red-200 bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger)]"
+            >
+              {collectionTypeError}
+            </div>
+          )}
+
+          {collectionTypes && collectionTypes.length > 0 && (
+            <ul className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-white">
+              {collectionTypes.map((ct) => (
+                <li
+                  key={ct._id}
+                  className="px-4 py-2.5 flex items-center justify-between gap-3"
+                >
+                  <span className="text-sm font-medium text-[var(--ink-primary)] truncate">
+                    {ct.name}{" "}
+                    <span className="text-xs text-[var(--ink-muted)]">
+                      ({ct.active ? "Active" : "Hidden"})
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void toggleCollectionType({
+                        token,
+                        collectionTypeId: ct._id,
+                        active: !ct.active,
+                      })
+                    }
+                    className={`px-3 min-h-8 rounded-md border text-xs font-semibold cursor-pointer ${
+                      ct.active
+                        ? "border-red-200 text-[var(--danger)] hover:bg-[var(--danger-bg)]"
+                        : "border-blue-200 text-[var(--accent-ink)] hover:bg-[var(--accent-soft)]"
+                    }`}
+                  >
+                    {ct.active ? "Hide" : "Activate"}
+                  </button>
                 </li>
               ))}
             </ul>

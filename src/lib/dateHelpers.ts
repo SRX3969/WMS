@@ -1,25 +1,28 @@
+const IST_OFFSET_MS = 330 * 60 * 1000;
+
+function istParts(date: Date): { year: number; month: number; day: number } {
+  const ist = new Date(date.getTime() + IST_OFFSET_MS);
+  return {
+    year: ist.getUTCFullYear(),
+    month: ist.getUTCMonth() + 1,
+    day: ist.getUTCDate(),
+  };
+}
+
 export function formatTodayISO(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+  const { year, month, day } = istParts(new Date());
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
 export function shiftDaysISO(days: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+  const shifted = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+  const { year, month, day } = istParts(shifted);
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
 export function startOfMonthISO(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  return `${y}-${m}-01`;
+  const { year, month } = istParts(new Date());
+  return `${year}-${String(month).padStart(2, "0")}-01`;
 }
 
 export function formatSectionHeading(isoDate: string): string {

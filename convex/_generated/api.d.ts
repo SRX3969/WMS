@@ -9,6 +9,8 @@
  */
 
 import type * as auth from "../auth.js";
+import type * as collectionOptions from "../collectionOptions.js";
+import type * as collectors from "../collectors.js";
 import type * as lib_authUtils from "../lib/authUtils.js";
 import type * as lib_receiptNormalize from "../lib/receiptNormalize.js";
 import type * as ocr from "../ocr.js";
@@ -22,6 +24,8 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   auth: typeof auth;
+  collectionOptions: typeof collectionOptions;
+  collectors: typeof collectors;
   "lib/authUtils": typeof lib_authUtils;
   "lib/receiptNormalize": typeof lib_receiptNormalize;
   ocr: typeof ocr;

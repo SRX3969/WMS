@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import {
   ArrowUpDown,
   Calendar,
@@ -9,19 +9,19 @@ import {
   FileSpreadsheet,
   FilterX,
   LayoutList,
-  LogOut,
+  Menu,
   Plus,
   Printer,
   ReceiptText,
   Search,
   SlidersHorizontal,
   Table2,
-  Users,
   X,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { api } from "../../convex/_generated/api";
 import { Id } from "../../convex/_generated/dataModel";
+import { COLLECTION_MODE_OPTIONS } from "@/lib/collectionModes";
 import {
   formatCurrencyINR,
   formatSectionHeading,
@@ -30,7 +30,10 @@ import {
   shiftDaysISO,
   startOfMonthISO,
 } from "@/lib/dateHelpers";
+import { exportReceiptsToExcel } from "@/lib/exportExcel";
+import { AdminUserActivityView } from "./AdminUserActivityView";
 import { AdminUsersDialog } from "./AdminUsersDialog";
+import { AppSidebar, QuickViewId } from "./AppSidebar";
 import {
   ReceiptDetailDialog,
   ReceiptWithUrl,
@@ -54,16 +57,34 @@ type DatePreset = "all" | "today" | "7d" | "month" | "custom";
 type TimePreset = "all" | "morning" | "afternoon" | "evening" | "custom";
 type SortOrder = "newest" | "oldest" | "amount-desc" | "amount-asc";
 type ViewMode = "feed" | "table";
+type AdminTab = "ledger" | "activity";
+
+function formatCountLabel(
+  count: number,
+  singular: string,
+  plural: string
+): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
 
 export function ReceiptLedgerApp({
   token,
   user,
   onSignOut,
 }: ReceiptLedgerAppProps) {
+  const [adminTab, setAdminTab] = useState<AdminTab>("ledger");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
   const [searchQuery, setSearchQuery] = useState("");
   const [receiptType, setReceiptType] = useState<"all" | "collector" | "loan">(
     "all"
   );
+  const [uploadedByFilter, setUploadedByFilter] = useState<string>("");
+  const [collectorFilter, setCollectorFilter] = useState<string>("");
+  const [collectionModeFilter, setCollectionModeFilter] = useState<string>("");
+
+  const [dateField, setDateField] = useState<"upload" | "receipt">("upload");
   const [datePreset, setDatePreset] = useState<DatePreset>("all");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -75,16 +96,32 @@ export function ReceiptLedgerApp({
   const [sortOrder, setSortOrder] = useState<SortOrder>("newest");
   const [viewMode, setViewMode] = useState<ViewMode>("feed");
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [customRangeOpen, setCustomRangeOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   const [uploadOpen, setUploadOpen] = useState(false);
   const [usersOpen, setUsersOpen] = useState(false);
-  const [selectedReceipt, setSelectedReceipt] =
-    useState<ReceiptWithUrl | null>(null);
+  const [modalReceipt, setModalReceipt] = useState<ReceiptWithUrl | null>(null);
+
+  const setMainDbFlagMutation = useMutation(api.receipts.setMainDbFlag);
+
+  const companyUsers = useQuery(
+    api.auth.listCompanyUsers,
+    user.role === "admin" ? { token } : "skip"
+  );
+  const collectorOptions = useQuery(api.collectors.listCollectorOptions, {
+    token,
+  });
 
   const ledgerData = useQuery(api.receipts.listReceipts, {
     token,
     receiptType,
+    uploadedByFilter:
+      user.role === "admin" && adminTab === "ledger" && uploadedByFilter
+        ? (uploadedByFilter as Id<"users">)
+        : undefined,
     searchQuery: searchQuery.trim() || undefined,
+    dateField,
     dateFrom: dateFrom || undefined,
     dateTo: dateTo || undefined,
     timeFrom: timeFrom || undefined,
@@ -93,6 +130,10 @@ export function ReceiptLedgerApp({
 
   function applyDatePreset(preset: DatePreset) {
     setDatePreset(preset);
+    if (preset === "custom") {
+      setCustomRangeOpen(true);
+      return;
+    }
     const today = formatTodayISO();
     if (preset === "all") {
       setDateFrom("");
@@ -111,6 +152,10 @@ export function ReceiptLedgerApp({
 
   function applyTimePreset(preset: TimePreset) {
     setTimePreset(preset);
+    if (preset === "custom") {
+      setCustomRangeOpen(true);
+      return;
+    }
     if (preset === "all") {
       setTimeFrom("");
       setTimeTo("");
@@ -129,12 +174,17 @@ export function ReceiptLedgerApp({
   function resetAllFilters() {
     setSearchQuery("");
     setReceiptType("all");
+    setUploadedByFilter("");
+    setCollectorFilter("");
+    setCollectionModeFilter("");
+    setDateField("upload");
     setDatePreset("all");
     setDateFrom("");
     setDateTo("");
     setTimePreset("all");
     setTimeFrom("");
     setTimeTo("");
+    setCustomRangeOpen(false);
     setSortOrder("newest");
   }
 
@@ -144,6 +194,10 @@ export function ReceiptLedgerApp({
   const hasActiveFilters = Boolean(
     searchQuery.trim() ||
       receiptType !== "all" ||
+      uploadedByFilter ||
+      collectorFilter ||
+      collectionModeFilter ||
+      dateField !== "upload" ||
       dateFrom ||
       dateTo ||
       timeFrom ||
@@ -151,30 +205,68 @@ export function ReceiptLedgerApp({
   );
 
   const sortedItems = useMemo(() => {
-    const items = [...(ledgerData?.items ?? [])];
+    let items = [...(ledgerData?.items ?? [])];
+    if (collectorFilter) {
+      items = items.filter((item) => item.collectorName === collectorFilter);
+    }
+    if (collectionModeFilter) {
+      items = items.filter(
+        (item) => item.collectionMode === collectionModeFilter
+      );
+    }
+
     if (sortOrder === "newest") {
-      items.sort((a, b) => b.timestampMs - a.timestampMs);
+      items.sort((a, b) =>
+        dateField === "upload"
+          ? b.createdAt - a.createdAt
+          : b.timestampMs - a.timestampMs
+      );
     } else if (sortOrder === "oldest") {
-      items.sort((a, b) => a.timestampMs - b.timestampMs);
+      items.sort((a, b) =>
+        dateField === "upload"
+          ? a.createdAt - b.createdAt
+          : a.timestampMs - b.timestampMs
+      );
     } else if (sortOrder === "amount-desc") {
       items.sort((a, b) => b.amount - a.amount);
     } else if (sortOrder === "amount-asc") {
       items.sort((a, b) => a.amount - b.amount);
     }
     return items;
-  }, [ledgerData, sortOrder]);
+  }, [
+    ledgerData,
+    collectorFilter,
+    collectionModeFilter,
+    sortOrder,
+    dateField,
+  ]);
 
   const splitSubtotals = useMemo(() => {
+    let totalAmount = 0;
     let collectorTotal = 0;
+    let collectorCount = 0;
     let loanTotal = 0;
+    let loanCount = 0;
     for (const item of sortedItems) {
-      if (item.receiptType === "collector") collectorTotal += item.amount;
-      else loanTotal += item.amount;
+      totalAmount += item.amount;
+      if (item.receiptType === "collector") {
+        collectorTotal += item.amount;
+        collectorCount++;
+      } else {
+        loanTotal += item.amount;
+        loanCount++;
+      }
     }
-    return { collectorTotal, loanTotal };
+    return {
+      totalAmount,
+      collectorTotal,
+      collectorCount,
+      loanTotal,
+      loanCount,
+    };
   }, [sortedItems]);
 
-  // Group receipts chronologically by date (PhonePe History style)
+  // Group receipts chronologically by Upload Date (or Receipt Date if selected)
   const groupedByDate = useMemo(() => {
     const groups: Array<{
       dateIso: string;
@@ -185,9 +277,11 @@ export function ReceiptLedgerApp({
     const byDate = new Map<string, ReceiptWithUrl[]>();
 
     for (const item of sortedItems) {
-      const list = byDate.get(item.receiptDate);
+      const key =
+        dateField === "upload" ? item.uploadDate : item.receiptDate;
+      const list = byDate.get(key);
       if (list) list.push(item);
-      else byDate.set(item.receiptDate, [item]);
+      else byDate.set(key, [item]);
     }
 
     for (const [dateIso, rows] of byDate.entries()) {
@@ -200,767 +294,1103 @@ export function ReceiptLedgerApp({
       });
     }
     return groups;
-  }, [sortedItems]);
+  }, [sortedItems, dateField]);
 
-  // Keep selected modal receipt synchronized if edited live
-  const activeSelectedReceipt = useMemo(() => {
-    if (!selectedReceipt || !ledgerData?.items) return selectedReceipt;
+  const activeModalReceipt = useMemo(() => {
+    if (!modalReceipt || !ledgerData?.items) return modalReceipt;
     return (
-      ledgerData.items.find((r) => r._id === selectedReceipt._id) ??
-      selectedReceipt
+      ledgerData.items.find((r) => r._id === modalReceipt._id) ?? modalReceipt
     );
-  }, [selectedReceipt, ledgerData]);
+  }, [modalReceipt, ledgerData]);
 
-  function handleExportCsv() {
-    if (sortedItems.length === 0) return;
+  async function handleExportExcel() {
+    if (sortedItems.length === 0 || exporting) return;
+    setExporting(true);
+    try {
+      await exportReceiptsToExcel(sortedItems);
+    } finally {
+      setExporting(false);
+    }
+  }
 
-    const headers = [
-      "Type",
-      "Customer / Name",
-      "Amount",
-      "Date",
-      "Time",
-      "Account No",
-      "Receipt No",
-      "Loan No",
-      "UTR",
-      "Ping Date",
-      "Status Badge",
-      "Uploaded By",
-      "Notes",
-    ];
+  const showCustomRangeInputs =
+    customRangeOpen || datePreset === "custom" || timePreset === "custom";
 
-    const escapeCsv = (val: string | number | undefined) => {
-      const s = val === undefined ? "" : String(val);
-      return `"${s.replace(/"/g, '""')}"`;
-    };
+  const activeQuickView: QuickViewId | null = useMemo(() => {
+    if (adminTab !== "ledger") return null;
+    if (datePreset === "today" && receiptType === "all") return "today";
+    if (receiptType === "collector" && datePreset === "all") return "collector";
+    if (receiptType === "loan" && datePreset === "all") return "loan";
+    if (
+      receiptType === "all" &&
+      datePreset === "all" &&
+      timePreset === "all" &&
+      !searchQuery.trim() &&
+      !uploadedByFilter &&
+      !collectorFilter &&
+      !collectionModeFilter
+    ) {
+      return "all";
+    }
+    return null;
+  }, [
+    adminTab,
+    datePreset,
+    receiptType,
+    timePreset,
+    searchQuery,
+    uploadedByFilter,
+    collectorFilter,
+    collectionModeFilter,
+  ]);
 
-    const lines = [
-      headers.map(escapeCsv).join(","),
-      ...sortedItems.map((r) =>
-        [
-          r.receiptType,
-          r.customerName,
-          r.amount.toFixed(2),
-          r.receiptDateDisplay,
-          r.receiptTimeDisplay,
-          r.accountNo,
-          r.receiptNo,
-          r.loanNo,
-          r.utr,
-          r.pingDateDisplay,
-          r.statusBadge,
-          r.uploadedByUsername,
-          r.notes,
-        ]
-          .map(escapeCsv)
-          .join(",")
-      ),
-    ];
-
-    const blob = new Blob([lines.join("\n")], {
-      type: "text/csv;charset=utf-8;",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `wms-finserv-receipts-${formatTodayISO()}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+  function handleSelectQuickView(view: QuickViewId) {
+    setAdminTab("ledger");
+    if (view === "all") {
+      resetAllFilters();
+    } else if (view === "today") {
+      setReceiptType("all");
+      setDateField("upload");
+      applyDatePreset("today");
+    } else if (view === "collector") {
+      setReceiptType("collector");
+      applyDatePreset("all");
+    } else if (view === "loan") {
+      setReceiptType("loan");
+      applyDatePreset("all");
+    }
   }
 
   return (
-    <div className="min-h-dvh flex flex-col pb-20 sm:pb-6">
+    <div className="min-h-dvh flex flex-col">
       {/* Top Brand Accent Line */}
-      <div className="h-1 w-full flex" aria-hidden="true">
+      <div className="h-1 w-full flex shrink-0" aria-hidden="true">
         <div className="flex-1 bg-[var(--accent)]" />
-        <div className="w-28 sm:w-44 bg-[var(--loan-accent)]" />
+        <div className="w-32 sm:w-56 bg-[var(--loan-accent)]" />
       </div>
 
-      {/* Sticky Top Operational Header */}
-      <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm border-b border-[var(--border-subtle)]">
-        <div className="max-w-6xl mx-auto px-3.5 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between gap-2 sm:gap-4">
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-white border border-[var(--border-subtle)] p-1 shrink-0 flex items-center justify-center">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="/wms-finserv-logo.jpg"
-                alt="WMS Finserv"
-                width={40}
-                height={40}
-                className="w-full h-full object-contain"
-              />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h1 className="text-sm sm:text-base font-bold tracking-tight text-[var(--ink-primary)] truncate">
-                  WMS Finserv
-                </h1>
-                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[var(--stamp-bg)] text-[var(--stamp-ink)] text-[10px] font-bold">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
-                  Live
-                </span>
+      <div className="flex-1 flex min-w-0">
+        {/* Persistent Desktop Sidebar + Mobile Swipeable Drawer */}
+        <AppSidebar
+          user={user}
+          collapsed={sidebarCollapsed}
+          onToggleCollapsed={() => setSidebarCollapsed((c) => !c)}
+          mobileOpen={mobileNavOpen}
+          onMobileOpenChange={setMobileNavOpen}
+          activeTab={adminTab}
+          activeQuickView={activeQuickView}
+          totalCount={ledgerData ? sortedItems.length : undefined}
+          exportDisabled={!ledgerData || sortedItems.length === 0}
+          exporting={exporting}
+          onSelectTab={setAdminTab}
+          onSelectQuickView={handleSelectQuickView}
+          onOpenTeam={() => setUsersOpen(true)}
+          onExportExcel={handleExportExcel}
+          onPrint={() => window.print()}
+          onSignOut={onSignOut}
+        />
+
+        {/* Right Workspace Column */}
+        <div className="flex-1 min-w-0 flex flex-col pb-20 sm:pb-6">
+          {/* Compact Page Context Bar */}
+          <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm border-b border-[var(--border-subtle)]">
+            <div className="w-full max-w-[1600px] mx-auto px-3.5 sm:px-6 py-2.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <button
+                  id="drawer-open"
+                  type="button"
+                  onClick={() => setMobileNavOpen(true)}
+                  aria-expanded={mobileNavOpen}
+                  aria-controls="mobile-sidebar-drawer"
+                  aria-label="Open navigation menu"
+                  className="lg:hidden min-w-10 min-h-10 inline-flex items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-white text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] shrink-0 cursor-pointer"
+                >
+                  <Menu className="w-4 h-4" aria-hidden="true" />
+                </button>
+
+                <div className="lg:hidden w-8 h-8 rounded-lg bg-white border border-[var(--border-subtle)] p-0.5 shrink-0 flex items-center justify-center">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/wms-finserv-logo.jpg"
+                    alt="WMS Finserv"
+                    width={28}
+                    height={28}
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h1 className="text-sm sm:text-base font-bold tracking-tight text-[var(--ink-primary)] truncate">
+                      {user.role === "admin" && adminTab === "activity"
+                        ? "Team Upload Activity"
+                        : user.role === "admin"
+                        ? "Collections & Loan UTR Ledger"
+                        : "My Receipt Uploads"}
+                    </h1>
+                    <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--stamp-bg)] text-[var(--stamp-ink)] text-[10px] font-bold">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+                      {dateField === "upload" ? "Upload Time" : "Receipt Time"}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[var(--ink-muted)] truncate lg:hidden">
+                    WMS Finserv • {user.displayName}
+                  </p>
+                </div>
               </div>
-              <p className="text-[11px] sm:text-xs text-[var(--ink-muted)] truncate">
-                Collections &amp; Loan UTR Ledger
-              </p>
-            </div>
-          </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-            {/* Desktop primary Upload button (mobile gets sticky bottom bar too) */}
-            <button
-              type="button"
-              onClick={() => setUploadOpen(true)}
-              className="hidden sm:inline-flex px-4 min-h-10 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Plus className="w-4 h-4" aria-hidden="true" />
-              <span>Upload Receipt</span>
-            </button>
-
-            {user.role === "admin" && (
-              <button
-                type="button"
-                onClick={() => setUsersOpen(true)}
-                aria-label="Manage team users"
-                className="px-2.5 sm:px-3 min-h-10 rounded-lg border border-[var(--border-strong)] bg-white hover:bg-[var(--bg-subtle)] text-xs sm:text-sm font-semibold text-[var(--ink-primary)] inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Users className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
-                <span className="hidden sm:inline">Team</span>
-              </button>
-            )}
-
-            <div className="hidden md:flex items-center gap-2 pl-2 border-l border-[var(--border-subtle)] text-xs">
-              <span className="font-semibold text-[var(--ink-primary)]">
-                {user.displayName}
-              </span>
-              <span className="text-[var(--ink-muted)] font-mono-tabular">
-                @{user.username}
-              </span>
-            </div>
-
-            <button
-              type="button"
-              onClick={onSignOut}
-              aria-label="Sign out"
-              title="Sign out"
-              className="min-w-10 min-h-10 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-white hover:bg-[var(--bg-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] inline-flex items-center justify-center gap-1.5 text-xs font-semibold cursor-pointer"
-            >
-              <LogOut className="w-4 h-4" aria-hidden="true" />
-              <span className="hidden sm:inline">Sign Out</span>
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main className="flex-1 max-w-6xl w-full mx-auto px-3.5 sm:px-6 py-4 sm:py-6 space-y-4 sm:space-y-5">
-        {/* 4-Card Operational Summary Strip */}
-        <section
-          aria-label="Ledger summary"
-          className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3"
-        >
-          <div className="bg-white border border-[var(--border-subtle)] rounded-xl px-3.5 sm:px-4 py-3">
-            <p className="text-[11px] sm:text-xs font-medium text-[var(--ink-muted)]">
-              Total Shown
-            </p>
-            <p className="text-base sm:text-xl font-bold font-mono-tabular text-[var(--ink-primary)] mt-0.5 truncate">
-              {ledgerData
-                ? formatCurrencyINR(ledgerData.summary.totalAmount)
-                : "—"}
-            </p>
-            <p className="text-[11px] font-mono-tabular text-[var(--ink-muted)] mt-0.5">
-              {ledgerData
-                ? `${ledgerData.summary.totalCount} ${
-                    ledgerData.summary.totalCount === 1 ? "receipt" : "receipts"
-                  }`
-                : "Loading..."}
-            </p>
-          </div>
-
-          <div className="bg-white border border-[var(--border-subtle)] border-l-4 border-l-[var(--accent)] rounded-xl px-3.5 sm:px-4 py-3">
-            <p className="text-[11px] sm:text-xs font-medium text-[var(--ink-muted)]">
-              Collector Receipts
-            </p>
-            <p className="text-base sm:text-xl font-bold font-mono-tabular text-[var(--accent-ink)] mt-0.5 truncate">
-              {ledgerData
-                ? formatCurrencyINR(splitSubtotals.collectorTotal)
-                : "—"}
-            </p>
-            <p className="text-[11px] font-mono-tabular text-[var(--ink-muted)] mt-0.5">
-              {ledgerData
-                ? `${ledgerData.summary.collectorCount} entries`
-                : "—"}
-            </p>
-          </div>
-
-          <div className="bg-white border border-[var(--border-subtle)] border-l-4 border-l-[var(--loan-accent)] rounded-xl px-3.5 sm:px-4 py-3">
-            <p className="text-[11px] sm:text-xs font-medium text-[var(--ink-muted)]">
-              Loan / UTR Receipts
-            </p>
-            <p className="text-base sm:text-xl font-bold font-mono-tabular text-[var(--loan-ink)] mt-0.5 truncate">
-              {ledgerData ? formatCurrencyINR(splitSubtotals.loanTotal) : "—"}
-            </p>
-            <p className="text-[11px] font-mono-tabular text-[var(--ink-muted)] mt-0.5">
-              {ledgerData ? `${ledgerData.summary.loanCount} entries` : "—"}
-            </p>
-          </div>
-
-          <div className="bg-white border border-[var(--border-subtle)] rounded-xl px-3.5 sm:px-4 py-3 flex flex-col justify-between gap-2">
-            <p className="text-[11px] sm:text-xs font-medium text-[var(--ink-muted)]">
-              Export &amp; Print
-            </p>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleExportCsv}
-                disabled={!ledgerData || sortedItems.length === 0}
-                className="flex-1 px-2.5 min-h-9 rounded-lg border border-[var(--border-strong)] bg-white hover:bg-[var(--bg-subtle)] disabled:opacity-40 text-xs font-semibold text-[var(--ink-primary)] inline-flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
-                CSV
-              </button>
-              <button
-                type="button"
-                onClick={() => window.print()}
-                disabled={!ledgerData || sortedItems.length === 0}
-                className="flex-1 px-2.5 min-h-9 rounded-lg border border-[var(--border-strong)] bg-white hover:bg-[var(--bg-subtle)] disabled:opacity-40 text-xs font-semibold text-[var(--ink-primary)] inline-flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-                Print
-              </button>
-            </div>
-          </div>
-        </section>
-
-        {/* Search, Type Tabs, Sort, View Toggle & Time/Date Filters */}
-        <search className="block bg-white border border-[var(--border-subtle)] rounded-2xl p-3.5 sm:p-5 space-y-3.5 sm:space-y-4">
-          <div className="flex flex-col lg:flex-row gap-3">
-            {/* Search Input (pl-10 pr-10 cleanly separated from icon) */}
-            <div className="relative flex-1">
-              <label htmlFor="ledger-search" className="visually-hidden">
-                Search by name, account number, receipt number, loan number,
-                UTR, or amount
-              </label>
-              <Search
-                className="w-4 h-4 text-[var(--ink-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                aria-hidden="true"
-              />
-              <input
-                id="ledger-search"
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search Name, Account No, Receipt No, Loan No, UTR, or Amount..."
-                className="field-input pl-10 pr-10"
-              />
-              {searchQuery && (
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setSearchQuery("")}
-                  aria-label="Clear search"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 min-w-8 min-h-8 inline-flex items-center justify-center rounded-md text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                  onClick={handleExportExcel}
+                  disabled={!ledgerData || sortedItems.length === 0 || exporting}
+                  className="hidden sm:inline-flex px-3 min-h-9 rounded-lg border border-[var(--border-strong)] bg-white hover:bg-[var(--bg-subtle)] disabled:opacity-40 text-xs font-semibold text-[var(--ink-primary)] items-center gap-1.5 cursor-pointer"
                 >
-                  <X className="w-4 h-4" aria-hidden="true" />
+                  <FileSpreadsheet
+                    className="w-3.5 h-3.5 text-[var(--stamp-ink)]"
+                    aria-hidden="true"
+                  />
+                  <span>{exporting ? "Exporting..." : "Export Excel"}</span>
                 </button>
-              )}
-            </div>
 
-            {/* Type Tabs + Sort + View Mode */}
-            <div className="flex flex-wrap items-center gap-2">
-              <div
-                role="group"
-                aria-label="Filter by receipt type"
-                className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1"
-              >
-                {(
-                  [
-                    { id: "all", label: "All" },
-                    { id: "collector", label: "Collector" },
-                    { id: "loan", label: "Loan / UTR" },
-                  ] as const
-                ).map((tab) => (
+                <button
+                  type="button"
+                  onClick={() => setUploadOpen(true)}
+                  className="hidden sm:inline-flex px-3.5 min-h-9 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs sm:text-sm font-semibold items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" aria-hidden="true" />
+                  <span>Upload Receipt</span>
+                </button>
+              </div>
+            </div>
+          </header>
+
+          {/* Full-Width Operations Workspace */}
+          <main className="flex-1 w-full max-w-[1600px] mx-auto px-3.5 sm:px-6 py-4 sm:py-5 space-y-4">
+        {user.role === "admin" && adminTab === "activity" ? (
+          <AdminUserActivityView
+            token={token}
+            onSelectReceipt={setModalReceipt}
+          />
+        ) : (
+          <>
+            {/* 4-Card Operational Summary Strip */}
+            <section
+              aria-label="Ledger summary"
+              className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5"
+            >
+              <div className="bg-white border border-[var(--border-subtle)] rounded-xl px-4 py-3">
+                <p className="text-[11px] sm:text-xs font-medium text-[var(--ink-muted)]">
+                  Total Shown
+                </p>
+                <p className="text-lg sm:text-2xl font-bold font-mono-tabular text-[var(--ink-primary)] mt-0.5 truncate">
+                  {ledgerData
+                    ? formatCurrencyINR(splitSubtotals.totalAmount)
+                    : "—"}
+                </p>
+                <p className="text-[11px] font-mono-tabular text-[var(--ink-muted)] mt-0.5">
+                  {ledgerData
+                    ? formatCountLabel(
+                        sortedItems.length,
+                        "receipt",
+                        "receipts"
+                      )
+                    : "Loading..."}
+                </p>
+              </div>
+
+              <div className="bg-white border border-[var(--border-subtle)] border-l-4 border-l-[var(--accent)] rounded-xl px-4 py-3">
+                <p className="text-[11px] sm:text-xs font-medium text-[var(--ink-muted)]">
+                  Collector Receipts
+                </p>
+                <p className="text-lg sm:text-2xl font-bold font-mono-tabular text-[var(--accent-ink)] mt-0.5 truncate">
+                  {ledgerData
+                    ? formatCurrencyINR(splitSubtotals.collectorTotal)
+                    : "—"}
+                </p>
+                <p className="text-[11px] font-mono-tabular text-[var(--ink-muted)] mt-0.5">
+                  {ledgerData
+                    ? formatCountLabel(
+                        splitSubtotals.collectorCount,
+                        "entry",
+                        "entries"
+                      )
+                    : "—"}
+                </p>
+              </div>
+
+              <div className="bg-white border border-[var(--border-subtle)] border-l-4 border-l-[var(--loan-accent)] rounded-xl px-4 py-3">
+                <p className="text-[11px] sm:text-xs font-medium text-[var(--ink-muted)]">
+                  Loan / UTR Receipts
+                </p>
+                <p className="text-lg sm:text-2xl font-bold font-mono-tabular text-[var(--loan-ink)] mt-0.5 truncate">
+                  {ledgerData
+                    ? formatCurrencyINR(splitSubtotals.loanTotal)
+                    : "—"}
+                </p>
+                <p className="text-[11px] font-mono-tabular text-[var(--ink-muted)] mt-0.5">
+                  {ledgerData
+                    ? formatCountLabel(
+                        splitSubtotals.loanCount,
+                        "entry",
+                        "entries"
+                      )
+                    : "—"}
+                </p>
+              </div>
+
+              <div className="bg-white border border-[var(--border-subtle)] rounded-xl px-4 py-3 flex flex-col justify-between gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] sm:text-xs font-medium text-[var(--ink-muted)]">
+                    Export &amp; Print
+                  </p>
+                  <span className="text-[10px] font-mono-tabular text-[var(--ink-muted)]">
+                    14 cols (.xlsx)
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
                   <button
-                    key={tab.id}
                     type="button"
-                    onClick={() => setReceiptType(tab.id)}
-                    aria-pressed={receiptType === tab.id}
-                    className={`px-3 min-h-9 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                      receiptType === tab.id
-                        ? "bg-white text-[var(--accent-ink)] shadow-xs border border-[var(--border-subtle)]"
-                        : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                    onClick={handleExportExcel}
+                    disabled={
+                      !ledgerData || sortedItems.length === 0 || exporting
+                    }
+                    className="flex-1 px-2.5 min-h-9 rounded-lg border border-[var(--border-strong)] bg-white hover:bg-[var(--bg-subtle)] disabled:opacity-40 text-xs font-semibold text-[var(--ink-primary)] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <FileSpreadsheet
+                      className="w-3.5 h-3.5 text-[var(--stamp-ink)]"
+                      aria-hidden="true"
+                    />
+                    {exporting ? "Exporting..." : "Excel"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    disabled={!ledgerData || sortedItems.length === 0}
+                    className="flex-1 px-2.5 min-h-9 rounded-lg border border-[var(--border-strong)] bg-white hover:bg-[var(--bg-subtle)] disabled:opacity-40 text-xs font-semibold text-[var(--ink-primary)] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                    Print
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            {/* Full-Width Search & Filter Bar */}
+            <search className="block bg-white border border-[var(--border-subtle)] rounded-2xl p-3.5 sm:p-4 space-y-3">
+              <div className="flex flex-col xl:flex-row gap-2.5">
+                {/* Wide Search Input */}
+                <div className="relative flex-1 min-w-[260px]">
+                  <label htmlFor="ledger-search" className="visually-hidden">
+                    Search by customer name, LAN, receipt number, UTR,
+                    collector, collection type, mode, or amount
+                  </label>
+                  <Search
+                    className="w-4 h-4 text-[var(--ink-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="ledger-search"
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search Customer, LAN, Receipt No, UTR, Collector, Collection Type, Mode, or Amount..."
+                    className="field-input min-h-10 py-1.5 pl-10 pr-10 text-sm"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery("")}
+                      aria-label="Clear search"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 min-w-8 min-h-8 inline-flex items-center justify-center rounded-md text-[var(--ink-muted)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                    >
+                      <X className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Controls Row */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div
+                    role="group"
+                    aria-label="Filter by receipt type"
+                    className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5"
+                  >
+                    {(
+                      [
+                        { id: "all", label: "All" },
+                        { id: "collector", label: "Collector" },
+                        { id: "loan", label: "Loan / UTR" },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setReceiptType(tab.id)}
+                        aria-pressed={receiptType === tab.id}
+                        className={`px-2.5 min-h-9 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                          receiptType === tab.id
+                            ? "bg-white text-[var(--accent-ink)] shadow-xs border border-[var(--border-subtle)]"
+                            : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {user.role === "admin" && companyUsers && (
+                    <div>
+                      <label
+                        htmlFor="filter-uploaded-by"
+                        className="visually-hidden"
+                      >
+                        Filter by login user
+                      </label>
+                      <select
+                        id="filter-uploaded-by"
+                        value={uploadedByFilter}
+                        onChange={(e) => setUploadedByFilter(e.target.value)}
+                        className="min-h-10 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-semibold text-[var(--ink-primary)] cursor-pointer"
+                      >
+                        <option value="">All Users</option>
+                        {companyUsers.map((u) => (
+                          <option key={u._id} value={u._id}>
+                            {u.displayName} (@{u.username})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {collectorOptions && collectorOptions.length > 0 && (
+                    <div>
+                      <label
+                        htmlFor="filter-collector-name"
+                        className="visually-hidden"
+                      >
+                        Filter by collector name
+                      </label>
+                      <select
+                        id="filter-collector-name"
+                        value={collectorFilter}
+                        onChange={(e) => setCollectorFilter(e.target.value)}
+                        className="min-h-10 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-semibold text-[var(--ink-primary)] cursor-pointer"
+                      >
+                        <option value="">All Collectors</option>
+                        {collectorOptions.map((name) => (
+                          <option key={name} value={name}>
+                            {name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div>
+                    <label
+                      htmlFor="filter-collection-mode"
+                      className="visually-hidden"
+                    >
+                      Filter by collection mode
+                    </label>
+                    <select
+                      id="filter-collection-mode"
+                      value={collectionModeFilter}
+                      onChange={(e) => setCollectionModeFilter(e.target.value)}
+                      className="min-h-10 px-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-semibold text-[var(--ink-primary)] cursor-pointer"
+                    >
+                      <option value="">All Modes</option>
+                      {COLLECTION_MODE_OPTIONS.map((mode) => (
+                        <option key={mode} value={mode}>
+                          {mode}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Sort Dropdown */}
+                  <div className="relative">
+                    <label htmlFor="ledger-sort" className="visually-hidden">
+                      Sort receipts
+                    </label>
+                    <ArrowUpDown
+                      className="w-3.5 h-3.5 text-[var(--ink-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                      aria-hidden="true"
+                    />
+                    <select
+                      id="ledger-sort"
+                      value={sortOrder}
+                      onChange={(e) =>
+                        setSortOrder(e.target.value as SortOrder)
+                      }
+                      className="min-h-10 pl-8 pr-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-semibold text-[var(--ink-primary)] cursor-pointer"
+                    >
+                      <option value="newest">Newest First</option>
+                      <option value="oldest">Oldest First</option>
+                      <option value="amount-desc">Highest Amount</option>
+                      <option value="amount-asc">Lowest Amount</option>
+                    </select>
+                  </div>
+
+                  {/* View Mode Switcher */}
+                  <div
+                    role="group"
+                    aria-label="Choose layout view"
+                    className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setViewMode("feed")}
+                      aria-pressed={viewMode === "feed"}
+                      aria-label="Split feed view"
+                      className={`px-2.5 min-h-9 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                        viewMode === "feed"
+                          ? "bg-white text-[var(--accent-ink)] shadow-xs border border-[var(--border-subtle)]"
+                          : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                      }`}
+                    >
+                      <LayoutList className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Feed</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode("table")}
+                      aria-pressed={viewMode === "table"}
+                      aria-label="Full-width table audit view"
+                      className={`px-2.5 min-h-9 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                        viewMode === "table"
+                          ? "bg-white text-[var(--accent-ink)] shadow-xs border border-[var(--border-subtle)]"
+                          : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                      }`}
+                    >
+                      <Table2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Table</span>
+                    </button>
+                  </div>
+
+                  {/* Mobile Date/Time Filter Drawer Toggle */}
+                  <button
+                    type="button"
+                    onClick={() => setMobileFiltersOpen((v) => !v)}
+                    aria-expanded={mobileFiltersOpen}
+                    className="sm:hidden ml-auto px-3 min-h-10 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-semibold text-[var(--ink-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <SlidersHorizontal
+                      className="w-3.5 h-3.5"
+                      aria-hidden="true"
+                    />
+                    <span>Date &amp; Time</span>
+                    {activeDateTimeCount > 0 && (
+                      <span className="px-1.5 py-0.2 rounded-full bg-[var(--accent)] text-white text-[10px]">
+                        {activeDateTimeCount}
+                      </span>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* Compact Date & Time Preset Strip (Custom Pickers Revealed On Demand) */}
+              <div
+                className={`${
+                  mobileFiltersOpen ? "flex" : "hidden sm:flex"
+                } flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-[var(--border-subtle)]`}
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold text-[var(--ink-secondary)] inline-flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
+                    Basis:
+                  </span>
+                  <div
+                    role="group"
+                    aria-label="Date and sort basis"
+                    className="inline-flex rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5 text-[11px] font-semibold"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setDateField("upload")}
+                      aria-pressed={dateField === "upload"}
+                      className={`px-2 py-1 rounded cursor-pointer ${
+                        dateField === "upload"
+                          ? "bg-white text-[var(--accent-ink)] shadow-xs"
+                          : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                      }`}
+                    >
+                      Upload Time
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDateField("receipt")}
+                      aria-pressed={dateField === "receipt"}
+                      className={`px-2 py-1 rounded cursor-pointer ${
+                        dateField === "receipt"
+                          ? "bg-white text-[var(--accent-ink)] shadow-xs"
+                          : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                      }`}
+                    >
+                      Receipt Time
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 pl-1">
+                    {(
+                      [
+                        { id: "all", label: "All Dates" },
+                        { id: "today", label: "Today" },
+                        { id: "7d", label: "7 Days" },
+                        { id: "month", label: "Month" },
+                      ] as const
+                    ).map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => applyDatePreset(p.id)}
+                        className={`px-2.5 min-h-8 rounded-md text-[11px] font-semibold border cursor-pointer ${
+                          datePreset === p.id
+                            ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-ink)]"
+                            : "border-[var(--border-subtle)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--bg-canvas)]"
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold text-[var(--ink-secondary)] inline-flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                    Window:
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { id: "all", label: "Any Time" },
+                        { id: "morning", label: "Morning" },
+                        { id: "afternoon", label: "Afternoon" },
+                        { id: "evening", label: "Evening" },
+                      ] as const
+                    ).map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => applyTimePreset(p.id)}
+                        className={`px-2.5 min-h-8 rounded-md text-[11px] font-semibold border cursor-pointer ${
+                          timePreset === p.id
+                            ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-ink)]"
+                            : "border-[var(--border-subtle)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--bg-canvas)]"
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setCustomRangeOpen((v) => !v)}
+                    aria-expanded={showCustomRangeInputs}
+                    className={`px-2.5 min-h-8 rounded-md text-[11px] font-semibold border cursor-pointer ${
+                      showCustomRangeInputs
+                        ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-ink)]"
+                        : "border-[var(--border-subtle)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--bg-canvas)]"
                     }`}
                   >
-                    {tab.label}
+                    Custom Range
                   </button>
-                ))}
-              </div>
 
-              {/* Sort Dropdown */}
-              <div className="relative">
-                <label htmlFor="ledger-sort" className="visually-hidden">
-                  Sort receipts
-                </label>
-                <ArrowUpDown
-                  className="w-3.5 h-3.5 text-[var(--ink-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                  aria-hidden="true"
-                />
-                <select
-                  id="ledger-sort"
-                  value={sortOrder}
-                  onChange={(e) => setSortOrder(e.target.value as SortOrder)}
-                  className="min-h-10 pl-8 pr-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-semibold text-[var(--ink-primary)] cursor-pointer"
-                >
-                  <option value="newest">Newest First</option>
-                  <option value="oldest">Oldest First</option>
-                  <option value="amount-desc">Highest Amount</option>
-                  <option value="amount-asc">Lowest Amount</option>
-                </select>
-              </div>
-
-              {/* View Mode Switcher */}
-              <div
-                role="group"
-                aria-label="Choose layout view"
-                className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1"
-              >
-                <button
-                  type="button"
-                  onClick={() => setViewMode("feed")}
-                  aria-pressed={viewMode === "feed"}
-                  aria-label="History feed view"
-                  className={`px-2.5 min-h-9 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
-                    viewMode === "feed"
-                      ? "bg-white text-[var(--accent-ink)] shadow-xs border border-[var(--border-subtle)]"
-                      : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-                  }`}
-                >
-                  <LayoutList className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">Feed</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewMode("table")}
-                  aria-pressed={viewMode === "table"}
-                  aria-label="Table audit view"
-                  className={`px-2.5 min-h-9 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
-                    viewMode === "table"
-                      ? "bg-white text-[var(--accent-ink)] shadow-xs border border-[var(--border-subtle)]"
-                      : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-                  }`}
-                >
-                  <Table2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">Table</span>
-                </button>
-              </div>
-
-              {/* Mobile Date/Time Filter Drawer Toggle */}
-              <button
-                type="button"
-                onClick={() => setMobileFiltersOpen((v) => !v)}
-                aria-expanded={mobileFiltersOpen}
-                className="sm:hidden ml-auto px-3 min-h-10 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-semibold text-[var(--ink-primary)] inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Date &amp; Time</span>
-                {activeDateTimeCount > 0 && (
-                  <span className="px-1.5 py-0.2 rounded-full bg-[var(--accent)] text-white text-[10px]">
-                    {activeDateTimeCount}
-                  </span>
-                )}
-              </button>
-            </div>
-          </div>
-
-          {/* Date & Time Window Filters (Collapsible on mobile, visible on sm+) */}
-          <div
-            className={`${
-              mobileFiltersOpen ? "grid" : "hidden sm:grid"
-            } grid-cols-1 lg:grid-cols-2 gap-4 pt-3 border-t border-[var(--border-subtle)]`}
-          >
-            {/* Date Filter */}
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[var(--ink-secondary)] inline-flex items-center gap-1.5">
-                  <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
-                  Date Filter
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {(
-                    [
-                      { id: "all", label: "All" },
-                      { id: "today", label: "Today" },
-                      { id: "7d", label: "7 Days" },
-                      { id: "month", label: "Month" },
-                    ] as const
-                  ).map((p) => (
+                  {hasActiveFilters && (
                     <button
-                      key={p.id}
                       type="button"
-                      onClick={() => applyDatePreset(p.id)}
-                      className={`px-2.5 min-h-8 rounded-md text-[11px] font-semibold border cursor-pointer ${
-                        datePreset === p.id
-                          ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-ink)]"
-                          : "border-[var(--border-subtle)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--bg-canvas)]"
-                      }`}
+                      onClick={resetAllFilters}
+                      className="inline-flex items-center gap-1 px-2 min-h-8 text-xs font-semibold text-[var(--accent)] hover:underline cursor-pointer"
                     >
-                      {p.label}
+                      <FilterX className="w-3.5 h-3.5" aria-hidden="true" />
+                      Reset
                     </button>
-                  ))}
+                  )}
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label
-                    htmlFor="filter-date-from"
-                    className="block text-[11px] text-[var(--ink-muted)] mb-1"
-                  >
-                    From Date
-                  </label>
-                  <input
-                    id="filter-date-from"
-                    type="date"
-                    value={dateFrom}
-                    onChange={(e) => {
-                      setDatePreset("custom");
-                      setDateFrom(e.target.value);
-                    }}
-                    className="field-input text-xs min-h-10 py-1.5 font-mono-tabular"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="filter-date-to"
-                    className="block text-[11px] text-[var(--ink-muted)] mb-1"
-                  >
-                    To Date
-                  </label>
-                  <input
-                    id="filter-date-to"
-                    type="date"
-                    value={dateTo}
-                    onChange={(e) => {
-                      setDatePreset("custom");
-                      setDateTo(e.target.value);
-                    }}
-                    className="field-input text-xs min-h-10 py-1.5 font-mono-tabular"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Time-of-Day Filter */}
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[var(--ink-secondary)] inline-flex items-center gap-1.5">
-                  <Clock className="w-3.5 h-3.5" aria-hidden="true" />
-                  Time Filter
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {(
-                    [
-                      { id: "all", label: "Any Time" },
-                      { id: "morning", label: "Morning" },
-                      { id: "afternoon", label: "Afternoon" },
-                      { id: "evening", label: "Evening" },
-                    ] as const
-                  ).map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => applyTimePreset(p.id)}
-                      className={`px-2.5 min-h-8 rounded-md text-[11px] font-semibold border cursor-pointer ${
-                        timePreset === p.id
-                          ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-ink)]"
-                          : "border-[var(--border-subtle)] bg-white text-[var(--ink-secondary)] hover:bg-[var(--bg-canvas)]"
-                      }`}
+              {/* On-Demand Custom Date/Time Inputs */}
+              {showCustomRangeInputs && (
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2.5 border-t border-[var(--border-subtle)]">
+                  <div>
+                    <label
+                      htmlFor="filter-date-from"
+                      className="block text-[11px] text-[var(--ink-muted)] mb-1"
                     >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label
-                    htmlFor="filter-time-from"
-                    className="block text-[11px] text-[var(--ink-muted)] mb-1"
-                  >
-                    From Time
-                  </label>
-                  <input
-                    id="filter-time-from"
-                    type="time"
-                    value={timeFrom}
-                    onChange={(e) => {
-                      setTimePreset("custom");
-                      setTimeFrom(e.target.value);
-                    }}
-                    className="field-input text-xs min-h-10 py-1.5 font-mono-tabular"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="filter-time-to"
-                    className="block text-[11px] text-[var(--ink-muted)] mb-1"
-                  >
-                    To Time
-                  </label>
-                  <input
-                    id="filter-time-to"
-                    type="time"
-                    value={timeTo}
-                    onChange={(e) => {
-                      setTimePreset("custom");
-                      setTimeTo(e.target.value);
-                    }}
-                    className="field-input text-xs min-h-10 py-1.5 font-mono-tabular"
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {hasActiveFilters && (
-            <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)] text-xs">
-              <span className="text-[var(--ink-muted)]">
-                Showing {sortedItems.length}{" "}
-                {sortedItems.length === 1 ? "receipt" : "receipts"}
-              </span>
-              <button
-                type="button"
-                onClick={resetAllFilters}
-                className="inline-flex items-center gap-1 font-semibold text-[var(--accent)] hover:underline cursor-pointer"
-              >
-                <FilterX className="w-3.5 h-3.5" aria-hidden="true" />
-                Reset all filters
-              </button>
-            </div>
-          )}
-        </search>
-
-        {/* Ledger Content Area */}
-        <section aria-label="Payment receipt history" className="space-y-4">
-          {ledgerData === undefined ? (
-            <div
-              className="bg-white border border-[var(--border-subtle)] rounded-2xl divide-y divide-[var(--border-subtle)] animate-pulse"
-              aria-busy="true"
-            >
-              {[1, 2, 3, 4].map((i) => (
-                <div key={i} className="p-4 flex items-center gap-4">
-                  <div className="w-12 h-12 rounded-xl bg-[var(--bg-subtle)] shrink-0" />
-                  <div className="flex-1 space-y-2">
-                    <div className="h-4 w-44 bg-[var(--bg-subtle)] rounded" />
-                    <div className="h-3 w-64 bg-[var(--bg-subtle)] rounded" />
+                      From {dateField === "upload" ? "Upload" : "Receipt"} Date
+                    </label>
+                    <input
+                      id="filter-date-from"
+                      type="date"
+                      value={dateFrom}
+                      onChange={(e) => {
+                        setDatePreset("custom");
+                        setDateFrom(e.target.value);
+                      }}
+                      className="field-input text-xs min-h-9 py-1 font-mono-tabular"
+                    />
                   </div>
-                  <div className="h-5 w-24 bg-[var(--bg-subtle)] rounded" />
+                  <div>
+                    <label
+                      htmlFor="filter-date-to"
+                      className="block text-[11px] text-[var(--ink-muted)] mb-1"
+                    >
+                      To {dateField === "upload" ? "Upload" : "Receipt"} Date
+                    </label>
+                    <input
+                      id="filter-date-to"
+                      type="date"
+                      value={dateTo}
+                      onChange={(e) => {
+                        setDatePreset("custom");
+                        setDateTo(e.target.value);
+                      }}
+                      className="field-input text-xs min-h-9 py-1 font-mono-tabular"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="filter-time-from"
+                      className="block text-[11px] text-[var(--ink-muted)] mb-1"
+                    >
+                      From {dateField === "upload" ? "Upload" : "Receipt"} Time
+                    </label>
+                    <input
+                      id="filter-time-from"
+                      type="time"
+                      value={timeFrom}
+                      onChange={(e) => {
+                        setTimePreset("custom");
+                        setTimeFrom(e.target.value);
+                      }}
+                      className="field-input text-xs min-h-9 py-1 font-mono-tabular"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="filter-time-to"
+                      className="block text-[11px] text-[var(--ink-muted)] mb-1"
+                    >
+                      To {dateField === "upload" ? "Upload" : "Receipt"} Time
+                    </label>
+                    <input
+                      id="filter-time-to"
+                      type="time"
+                      value={timeTo}
+                      onChange={(e) => {
+                        setTimePreset("custom");
+                        setTimeTo(e.target.value);
+                      }}
+                      className="field-input text-xs min-h-9 py-1 font-mono-tabular"
+                    />
+                  </div>
                 </div>
-              ))}
-            </div>
-          ) : sortedItems.length === 0 ? (
-            <div className="bg-white border border-[var(--border-subtle)] rounded-2xl p-8 sm:p-10 text-center space-y-3">
-              <div className="w-12 h-12 mx-auto rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--ink-muted)]">
-                <ReceiptText className="w-6 h-6" aria-hidden="true" />
-              </div>
-              <h2 className="text-base font-bold text-[var(--ink-primary)]">
-                {hasActiveFilters
-                  ? "No receipts match these filters"
-                  : "No receipts uploaded yet"}
-              </h2>
-              <p className="text-sm text-[var(--ink-secondary)] max-w-md mx-auto">
-                {hasActiveFilters
-                  ? "Clear the time window, date range, or search term to view all stored receipts."
-                  : "Upload your first Collector or Loan/UTR receipt image to extract and store its details."}
-              </p>
-              <div className="pt-2">
-                {hasActiveFilters ? (
-                  <button
-                    type="button"
-                    onClick={resetAllFilters}
-                    className="px-4 min-h-11 rounded-lg border border-[var(--border-strong)] bg-white hover:bg-[var(--bg-subtle)] text-sm font-semibold text-[var(--ink-primary)] cursor-pointer"
-                  >
-                    Reset Filters
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setUploadOpen(true)}
-                    className="px-4 min-h-11 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4" aria-hidden="true" />
-                    Upload First Receipt
-                  </button>
-                )}
-              </div>
-            </div>
-          ) : viewMode === "table" ? (
-            /* Responsive Audit Table View */
-            <div className="bg-white border border-[var(--border-subtle)] rounded-2xl overflow-hidden">
-              <div
-                tabIndex={0}
-                role="region"
-                aria-labelledby="receipt-table-caption"
-                className="table-wrapper"
-              >
-                <table className="ledger-table text-left">
-                  <caption id="receipt-table-caption" className="visually-hidden">
-                    WMS Finserv Payment Receipts Ledger
-                  </caption>
-                  <thead>
-                    <tr className="border-b border-[var(--border-subtle)] text-[11px] font-bold uppercase tracking-wider text-[var(--ink-secondary)]">
-                      <th scope="col" className="px-4 py-3">
-                        Customer
-                      </th>
-                      <th scope="col" className="px-4 py-3">
-                        Type
-                      </th>
-                      <th scope="col" className="px-4 py-3">
-                        Reference IDs
-                      </th>
-                      <th scope="col" className="px-4 py-3">
-                        Date &amp; Time
-                      </th>
-                      <th scope="col" className="px-4 py-3 text-right">
-                        Amount
-                      </th>
-                      <th scope="col" className="px-4 py-3 text-right">
-                        Receipt
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[var(--border-subtle)] text-sm">
-                    {sortedItems.map((item) => {
-                      const isCollector = item.receiptType === "collector";
-                      return (
-                        <tr
-                          key={item._id}
-                          onClick={() => setSelectedReceipt(item)}
-                          className="hover:bg-[#F8FAFD] transition-colors cursor-pointer"
-                        >
-                          <th
-                            scope="row"
-                            className="px-4 py-3 font-bold text-[var(--ink-primary)]"
-                          >
-                            <div className="flex items-center gap-2.5">
-                              <div className="w-8 h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] overflow-hidden shrink-0 flex items-center justify-center">
-                                {item.imageUrl ? (
-                                  /* eslint-disable-next-line @next/next/no-img-element */
-                                  <img
-                                    src={item.imageUrl}
-                                    alt=""
-                                    className="w-full h-full object-cover"
-                                  />
-                                ) : (
-                                  <span className="text-[10px] font-bold text-[var(--ink-secondary)]">
-                                    {getInitials(item.customerName)}
-                                  </span>
-                                )}
-                              </div>
-                              <span className="truncate">{item.customerName}</span>
-                            </div>
-                          </th>
-                          <td className="px-4 py-3">
-                            <span
-                              className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide ${
-                                isCollector
-                                  ? "bg-[var(--accent-soft)] text-[var(--accent-ink)]"
-                                  : "bg-[var(--loan-bg)] text-[var(--loan-ink)]"
-                              }`}
-                            >
-                              {isCollector ? "Collector" : "Loan UTR"}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3 font-mono-tabular text-xs text-[var(--ink-secondary)]">
-                            {isCollector
-                              ? `Acc ${item.accountNo} • ${item.receiptNo}`
-                              : `Loan ${item.loanNo} • UTR ${item.utr}`}
-                          </td>
-                          <td className="px-4 py-3 font-mono-tabular text-xs text-[var(--ink-secondary)]">
-                            {item.receiptDateDisplay}, {item.receiptTimeDisplay}
-                          </td>
-                          <td className="px-4 py-3 font-mono-tabular font-bold text-[var(--ink-primary)] sm:text-right">
-                            ₹{item.amountFormatted}
-                          </td>
-                          <td className="px-4 py-3 sm:text-right">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedReceipt(item);
-                              }}
-                              className="text-xs font-semibold text-[var(--accent)] hover:underline cursor-pointer"
-                            >
-                              Inspect &rarr;
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          ) : sortOrder === "amount-desc" || sortOrder === "amount-asc" ? (
-            /* Flat List when sorted by Amount */
-            <div className="bg-white border border-[var(--border-subtle)] rounded-2xl overflow-hidden">
-              <div className="px-4 sm:px-5 py-2.5 bg-[var(--bg-subtle)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
-                <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--ink-secondary)]">
-                  {sortOrder === "amount-desc"
-                    ? "Sorted by Highest Amount"
-                    : "Sorted by Lowest Amount"}
-                </h2>
-                <span className="text-xs font-mono-tabular font-bold text-[var(--ink-primary)]">
-                  {sortedItems.length}{" "}
-                  {sortedItems.length === 1 ? "receipt" : "receipts"}
-                </span>
-              </div>
-              <ul className="divide-y divide-[var(--border-subtle)]">
-                {sortedItems.map((item) => (
-                  <ReceiptFeedRow
-                    key={item._id}
-                    item={item}
-                    onSelect={setSelectedReceipt}
-                  />
-                ))}
-              </ul>
-            </div>
-          ) : (
-            /* PhonePe-Style Date-Grouped History Feed */
-            groupedByDate.map((group) => (
-              <div
-                key={group.dateIso}
-                className="bg-white border border-[var(--border-subtle)] rounded-2xl overflow-hidden"
-              >
-                <div className="px-4 sm:px-5 py-2.5 bg-[var(--bg-subtle)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
-                  <h2 className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-[var(--ink-secondary)]">
-                    {group.heading}
+              )}
+            </search>
+
+            {/* Ledger Content Area */}
+            <section aria-label="Payment receipt history" className="space-y-4">
+              {ledgerData === undefined ? (
+                <div
+                  className="bg-white border border-[var(--border-subtle)] rounded-2xl divide-y divide-[var(--border-subtle)] animate-pulse"
+                  aria-busy="true"
+                >
+                  {[1, 2, 3, 4].map((i) => (
+                    <div key={i} className="p-4 flex items-center gap-4">
+                      <div className="w-12 h-12 rounded-xl bg-[var(--bg-subtle)] shrink-0" />
+                      <div className="flex-1 space-y-2">
+                        <div className="h-4 w-44 bg-[var(--bg-subtle)] rounded" />
+                        <div className="h-3 w-64 bg-[var(--bg-subtle)] rounded" />
+                      </div>
+                      <div className="h-5 w-24 bg-[var(--bg-subtle)] rounded" />
+                    </div>
+                  ))}
+                </div>
+              ) : sortedItems.length === 0 ? (
+                <div className="bg-white border border-[var(--border-subtle)] rounded-2xl p-8 sm:p-10 text-center space-y-3">
+                  <div className="w-12 h-12 mx-auto rounded-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--ink-muted)]">
+                    <ReceiptText className="w-6 h-6" aria-hidden="true" />
+                  </div>
+                  <h2 className="text-base font-bold text-[var(--ink-primary)]">
+                    {hasActiveFilters
+                      ? "No receipts match these filters"
+                      : "No receipts uploaded yet"}
                   </h2>
-                  <div className="flex items-center gap-2.5 sm:gap-3 text-xs font-mono-tabular">
-                    <span className="text-[var(--ink-muted)]">
-                      {group.rows.length}{" "}
-                      {group.rows.length === 1 ? "receipt" : "receipts"}
+                  <p className="text-sm text-[var(--ink-secondary)] max-w-md mx-auto">
+                    {hasActiveFilters
+                      ? "Clear the time window, date range, or search term to view all stored receipts."
+                      : "Upload your first Collector or Loan/UTR receipt image to extract and store its details."}
+                  </p>
+                  <div className="pt-2">
+                    {hasActiveFilters ? (
+                      <button
+                        type="button"
+                        onClick={resetAllFilters}
+                        className="px-4 min-h-11 rounded-lg border border-[var(--border-strong)] bg-white hover:bg-[var(--bg-subtle)] text-sm font-semibold text-[var(--ink-primary)] cursor-pointer"
+                      >
+                        Reset Filters
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setUploadOpen(true)}
+                        className="px-4 min-h-11 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" aria-hidden="true" />
+                        Upload First Receipt
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : viewMode === "table" ? (
+                /* Full-Width Audit Table View */
+                <div className="bg-white border border-[var(--border-subtle)] rounded-2xl overflow-hidden">
+                  <div
+                    tabIndex={0}
+                    role="region"
+                    aria-labelledby="receipt-table-caption"
+                    className="table-wrapper"
+                  >
+                    <table className="ledger-table text-left">
+                      <caption
+                        id="receipt-table-caption"
+                        className="visually-hidden"
+                      >
+                        WMS Finserv Payment Receipts Ledger
+                      </caption>
+                      <thead>
+                        <tr className="border-b border-[var(--border-subtle)] text-[11px] font-bold uppercase tracking-wider text-[var(--ink-secondary)]">
+                          <th
+                            scope="col"
+                            className="px-3 py-3 whitespace-nowrap"
+                          >
+                            SL
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-3 py-3 whitespace-nowrap"
+                          >
+                            Customer
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-3 py-3 whitespace-nowrap"
+                          >
+                            Employee / User
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-3 py-3 whitespace-nowrap"
+                          >
+                            LAN / Acc
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-3 py-3 whitespace-nowrap"
+                          >
+                            Receipt / UTR
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-3 py-3 whitespace-nowrap"
+                          >
+                            Upload Date &amp; Time
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-3 py-3 whitespace-nowrap"
+                          >
+                            Receipt Date &amp; Time
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-3 py-3 whitespace-nowrap"
+                          >
+                            Collector
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-3 py-3 whitespace-nowrap"
+                          >
+                            Collection Type &amp; Mode
+                          </th>
+                          <th
+                            scope="col"
+                            className="px-3 py-3 whitespace-nowrap text-right"
+                          >
+                            Bill Amount
+                          </th>
+                          {user.role === "admin" && (
+                            <th
+                              scope="col"
+                              className="px-3 py-3 whitespace-nowrap text-center"
+                            >
+                              Main DB
+                            </th>
+                          )}
+                          <th
+                            scope="col"
+                            className="px-3 py-3 whitespace-nowrap text-right"
+                          >
+                            Receipt
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--border-subtle)] text-sm">
+                        {sortedItems.map((item, idx) => {
+                          const isCollector = item.receiptType === "collector";
+                          const lan = isCollector
+                            ? item.accountNo ?? "—"
+                            : item.loanNo ?? "—";
+                          const refNo = isCollector
+                            ? item.receiptNo ?? "—"
+                            : item.utr ?? "—";
+                          return (
+                            <tr
+                              key={item._id}
+                              onClick={() => setModalReceipt(item)}
+                              className="hover:bg-[#F8FAFD] transition-colors cursor-pointer"
+                            >
+                              <td
+                                data-label="SL No"
+                                className="px-3 py-3 font-mono-tabular text-xs text-[var(--ink-muted)] whitespace-nowrap"
+                              >
+                                {idx + 1}
+                              </td>
+                              <th
+                                scope="row"
+                                className="px-3 py-3 font-bold text-[var(--ink-primary)]"
+                              >
+                                <div className="flex items-center gap-2.5">
+                                  <div className="w-8 h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] overflow-hidden shrink-0 flex items-center justify-center">
+                                    {item.imageUrl ? (
+                                      /* eslint-disable-next-line @next/next/no-img-element */
+                                      <img
+                                        src={item.imageUrl}
+                                        alt=""
+                                        className="w-full h-full object-cover"
+                                      />
+                                    ) : (
+                                      <span className="text-[10px] font-bold text-[var(--ink-secondary)]">
+                                        {getInitials(item.customerName)}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <span className="truncate block">
+                                      {item.customerName}
+                                    </span>
+                                    <span
+                                      className={`inline-flex items-center px-1.5 py-0.2 rounded text-[9px] font-bold uppercase tracking-wide ${
+                                        isCollector
+                                          ? "bg-[var(--accent-soft)] text-[var(--accent-ink)]"
+                                          : "bg-[var(--loan-bg)] text-[var(--loan-ink)]"
+                                      }`}
+                                    >
+                                      {isCollector ? "Collector" : "Loan UTR"}
+                                    </span>
+                                  </div>
+                                </div>
+                              </th>
+                              <td
+                                data-label="Employee"
+                                className="px-3 py-3 text-xs text-[var(--ink-secondary)] whitespace-nowrap"
+                              >
+                                <div className="font-semibold text-[var(--ink-primary)]">
+                                  {item.uploadedByName}
+                                </div>
+                                <div className="font-mono-tabular text-[11px] text-[var(--ink-muted)]">
+                                  @{item.uploadedByUsername}
+                                </div>
+                              </td>
+                              <td
+                                data-label="LAN"
+                                className="px-3 py-3 font-mono-tabular text-xs text-[var(--ink-secondary)] whitespace-nowrap"
+                              >
+                                {lan}
+                              </td>
+                              <td
+                                data-label="Receipt / UTR"
+                                className="px-3 py-3 font-mono-tabular text-xs text-[var(--ink-secondary)] whitespace-nowrap"
+                              >
+                                {refNo}
+                              </td>
+                              <td
+                                data-label="Upload Time"
+                                className="px-3 py-3 font-mono-tabular text-xs text-[var(--ink-primary)] whitespace-nowrap"
+                              >
+                                <div className="font-semibold">
+                                  {item.uploadDateDisplay}
+                                </div>
+                                <div className="text-[11px] text-[var(--ink-muted)]">
+                                  {item.uploadTimeDisplay}
+                                </div>
+                              </td>
+                              <td
+                                data-label="Receipt Time"
+                                className="px-3 py-3 font-mono-tabular text-xs text-[var(--ink-secondary)] whitespace-nowrap"
+                              >
+                                <div>{item.receiptDateDisplay}</div>
+                                <div className="text-[11px] text-[var(--ink-muted)]">
+                                  {item.receiptTimeDisplay}
+                                </div>
+                              </td>
+                              <td
+                                data-label="Collector"
+                                className="px-3 py-3 text-xs font-medium text-[var(--ink-primary)] whitespace-nowrap"
+                              >
+                                {item.collectorName || "—"}
+                              </td>
+                              <td
+                                data-label="Collection Type & Mode"
+                                className="px-3 py-3 text-xs text-[var(--ink-secondary)]"
+                              >
+                                <div className="font-semibold text-[var(--ink-primary)]">
+                                  {item.collectionType || "—"}
+                                </div>
+                                <div className="text-[11px] text-[var(--ink-muted)]">
+                                  {item.collectionMode || "—"}
+                                </div>
+                              </td>
+                              <td
+                                data-label="Bill Amount"
+                                className="px-3 py-3 font-mono-tabular font-bold text-[var(--ink-primary)] sm:text-right whitespace-nowrap"
+                              >
+                                ₹{item.amountFormatted}
+                              </td>
+                              {user.role === "admin" && (
+                                <td
+                                  data-label="Main DB Flag"
+                                  className="px-3 py-3 sm:text-center whitespace-nowrap"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      void setMainDbFlagMutation({
+                                        token,
+                                        receiptId: item._id,
+                                        mainDbFlag: !item.mainDbFlag,
+                                      });
+                                    }}
+                                    className={`px-2.5 min-h-7 rounded-md border text-[11px] font-bold cursor-pointer ${
+                                      item.mainDbFlag
+                                        ? "border-emerald-200 bg-[var(--stamp-bg)] text-[var(--stamp-ink)]"
+                                        : "border-[var(--border-subtle)] bg-white text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                                    }`}
+                                  >
+                                    {item.mainDbFlag ? "Yes" : "No"}
+                                  </button>
+                                </td>
+                              )}
+                              <td
+                                data-label="Receipt"
+                                className="px-3 py-3 sm:text-right whitespace-nowrap"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setModalReceipt(item);
+                                  }}
+                                  className="text-xs font-semibold text-[var(--accent)] hover:underline cursor-pointer"
+                                >
+                                  Inspect &rarr;
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="px-4 py-2.5 bg-[var(--bg-subtle)] border-t border-[var(--border-subtle)] flex items-center justify-between text-xs font-mono-tabular">
+                    <span className="text-[var(--ink-secondary)]">
+                      Showing{" "}
+                      {formatCountLabel(
+                        sortedItems.length,
+                        "receipt",
+                        "receipts"
+                      )}
                     </span>
                     <span className="font-bold text-[var(--ink-primary)]">
-                      {formatCurrencyINR(group.subtotal)}
+                      Total: {formatCurrencyINR(splitSubtotals.totalAmount)}
                     </span>
                   </div>
                 </div>
+              ) : sortOrder === "amount-desc" || sortOrder === "amount-asc" ? (
+                /* Flat List when sorted by Amount */
+                <div className="bg-white border border-[var(--border-subtle)] rounded-2xl overflow-hidden">
+                  <div className="px-4 sm:px-5 py-2.5 bg-[var(--bg-subtle)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
+                    <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--ink-secondary)]">
+                      {sortOrder === "amount-desc"
+                        ? "Sorted by Highest Amount"
+                        : "Sorted by Lowest Amount"}
+                    </h2>
+                    <span className="text-xs font-mono-tabular font-bold text-[var(--ink-primary)]">
+                      {formatCountLabel(
+                        sortedItems.length,
+                        "receipt",
+                        "receipts"
+                      )}
+                    </span>
+                  </div>
+                  <ul className="divide-y divide-[var(--border-subtle)]">
+                    {sortedItems.map((item) => (
+                      <ReceiptFeedRow
+                        key={item._id}
+                        item={item}
+                        onSelect={setModalReceipt}
+                      />
+                    ))}
+                  </ul>
+                </div>
+              ) : (
+                /* Full-Width Date-Grouped History Feed */
+                groupedByDate.map((group) => (
+                  <div
+                    key={group.dateIso}
+                    className="bg-white border border-[var(--border-subtle)] rounded-2xl overflow-hidden"
+                  >
+                    <div className="px-4 sm:px-5 py-2.5 bg-[var(--bg-subtle)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
+                      <h2 className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-[var(--ink-secondary)]">
+                        {group.heading}
+                      </h2>
+                      <div className="flex items-center gap-2.5 sm:gap-3 text-xs font-mono-tabular">
+                        <span className="text-[var(--ink-muted)]">
+                          {formatCountLabel(
+                            group.rows.length,
+                            "receipt",
+                            "receipts"
+                          )}
+                        </span>
+                        <span className="font-bold text-[var(--ink-primary)]">
+                          {formatCurrencyINR(group.subtotal)}
+                        </span>
+                      </div>
+                    </div>
 
-                <ul className="divide-y divide-[var(--border-subtle)]">
-                  {group.rows.map((item) => (
-                    <ReceiptFeedRow
-                      key={item._id}
-                      item={item}
-                      onSelect={setSelectedReceipt}
-                    />
-                  ))}
-                </ul>
-              </div>
-            ))
-          )}
-        </section>
-      </main>
+                    <ul className="divide-y divide-[var(--border-subtle)]">
+                      {group.rows.map((item) => (
+                        <ReceiptFeedRow
+                          key={item._id}
+                          item={item}
+                          onSelect={setModalReceipt}
+                        />
+                      ))}
+                    </ul>
+                  </div>
+                ))
+              )}
+            </section>
+          </>
+        )}
+          </main>
+        </div>
+      </div>
 
       {/* Mobile Sticky Bottom Action Bar (safe-area aware) */}
       <div className="sm:hidden fixed bottom-0 left-0 right-0 z-20 bg-white/95 backdrop-blur-sm border-t border-[var(--border-subtle)] px-4 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom,0px))]">
@@ -982,9 +1412,9 @@ export function ReceiptLedgerApp({
       />
 
       <ReceiptDetailDialog
-        receipt={activeSelectedReceipt}
+        receipt={activeModalReceipt}
         token={token}
-        onClose={() => setSelectedReceipt(null)}
+        onClose={() => setModalReceipt(null)}
       />
 
       {user.role === "admin" && (
@@ -1049,24 +1479,34 @@ function ReceiptFeedRow({
             <p className="text-xs text-[var(--ink-secondary)] font-mono-tabular truncate">
               {isCollector ? (
                 <>
-                  Acc {item.accountNo} • {item.receiptNo}
+                  LAN/Acc {item.accountNo} • {item.receiptNo}
                 </>
               ) : (
                 <>
-                  Loan {item.loanNo} • UTR {item.utr}
+                  LAN {item.loanNo} • UTR {item.utr}
                 </>
               )}
+              {item.collectorName ? ` • Collector: ${item.collectorName}` : ""}
             </p>
 
-            <p className="text-[11px] text-[var(--ink-muted)] flex items-center gap-2 flex-wrap">
-              <span className="font-mono-tabular">
-                {item.receiptDateDisplay}, {item.receiptTimeDisplay}
+            {(item.collectionType || item.collectionMode) && (
+              <p className="text-[11px] text-[var(--ink-secondary)] truncate">
+                {item.collectionType ? `Type: ${item.collectionType}` : ""}
+                {item.collectionType && item.collectionMode ? " • " : ""}
+                {item.collectionMode ? `Mode: ${item.collectionMode}` : ""}
+              </p>
+            )}
+
+            <p className="text-[11px] text-[var(--ink-muted)] flex items-center gap-x-2.5 gap-y-0.5 flex-wrap">
+              <span className="font-mono-tabular font-semibold text-[var(--ink-primary)]">
+                Uploaded {item.uploadDateDisplay}, {item.uploadTimeDisplay}
               </span>
-              {item.statusBadge && (
-                <span className="hidden sm:inline text-[var(--stamp-ink)] font-semibold">
-                  • {item.statusBadge}
-                </span>
-              )}
+              <span className="font-mono-tabular">
+                • Receipt {item.receiptDateDisplay}, {item.receiptTimeDisplay}
+              </span>
+              <span className="hidden sm:inline">
+                • {item.uploadedByName} (@{item.uploadedByUsername})
+              </span>
             </p>
           </div>
         </div>
@@ -1077,7 +1517,7 @@ function ReceiptFeedRow({
               ₹{item.amountFormatted}
             </p>
             <p className="text-[11px] font-semibold text-[var(--accent)] hidden sm:block">
-              View image &rarr;
+              View details &rarr;
             </p>
           </div>
           <ChevronRight

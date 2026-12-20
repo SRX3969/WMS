@@ -21,6 +21,7 @@ import {
 } from "react";
 import { api } from "../../convex/_generated/api";
 import { Id } from "../../convex/_generated/dataModel";
+import { COLLECTION_MODE_OPTIONS } from "@/lib/collectionModes";
 import { useDialogLightDismiss } from "@/lib/dialogLightDismiss";
 
 interface UploadReceiptDialogProps {
@@ -73,6 +74,14 @@ export function UploadReceiptDialog({
   const extractReceipt = useAction(api.ocr.extractReceiptFromImage);
   const createReceipt = useMutation(api.receipts.createReceipt);
   const discardUploadedFile = useMutation(api.receipts.discardUploadedFile);
+  const collectorOptions = useQuery(
+    api.collectors.listCollectorOptions,
+    open ? { token } : "skip"
+  );
+  const collectionTypeOptions = useQuery(
+    api.collectionOptions.listCollectionTypes,
+    open ? { token } : "skip"
+  );
 
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string>("");
@@ -89,6 +98,9 @@ export function UploadReceiptDialog({
 
   const [receiptType, setReceiptType] = useState<ReceiptType>("collector");
   const [fields, setFields] = useState<FormFields>(EMPTY_FIELDS);
+  const [collectorName, setCollectorName] = useState("");
+  const [collectionType, setCollectionType] = useState("");
+  const [collectionMode, setCollectionMode] = useState("");
   const [extractionSource, setExtractionSource] = useState<"gemini" | "manual">(
     "manual"
   );
@@ -153,6 +165,9 @@ export function UploadReceiptDialog({
     setOcrStatus(null);
     setReceiptType("collector");
     setFields(EMPTY_FIELDS);
+    setCollectorName("");
+    setCollectionType("");
+    setCollectionMode("");
     setExtractionSource("manual");
     setSaveError(null);
   }
@@ -297,6 +312,21 @@ export function UploadReceiptDialog({
       return;
     }
 
+    if (!collectorName.trim()) {
+      setSaveError("Please select a Collector Name.");
+      return;
+    }
+
+    if (!collectionType.trim()) {
+      setSaveError("Please select a Collection Type.");
+      return;
+    }
+
+    if (!collectionMode.trim()) {
+      setSaveError("Please select a Collection Mode.");
+      return;
+    }
+
     setSaving(true);
     try {
       await createReceipt({
@@ -315,6 +345,9 @@ export function UploadReceiptDialog({
         loanNo: receiptType === "loan" ? fields.loanNo : undefined,
         utr: receiptType === "loan" ? fields.utr : undefined,
         pingDate: receiptType === "loan" ? fields.pingDate : undefined,
+        collectorName: collectorName.trim(),
+        collectionType: collectionType.trim(),
+        collectionMode: collectionMode.trim(),
         storageId,
         fileName: fileName || "receipt.jpg",
         mimeType,
@@ -776,6 +809,85 @@ export function UploadReceiptDialog({
               </div>
             </div>
           )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label
+                htmlFor="up-collection-type"
+                className="block text-xs font-semibold text-[var(--ink-secondary)] mb-1"
+              >
+                Select Collection Type *
+              </label>
+              <select
+                id="up-collection-type"
+                name="collectionType"
+                required
+                value={collectionType}
+                onChange={(e) => setCollectionType(e.target.value)}
+                className="field-input"
+              >
+                <option value="">Select collection type...</option>
+                {(collectionTypeOptions ?? []).map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+              {collectionTypeOptions && collectionTypeOptions.length === 0 && (
+                <p className="text-[11px] text-[var(--loan-ink)] mt-1">
+                  No collection types added yet — add them in Team settings.
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="up-collection-mode"
+                className="block text-xs font-semibold text-[var(--ink-secondary)] mb-1"
+              >
+                Select Collection Mode *
+              </label>
+              <select
+                id="up-collection-mode"
+                name="collectionMode"
+                required
+                value={collectionMode}
+                onChange={(e) => setCollectionMode(e.target.value)}
+                className="field-input"
+              >
+                <option value="">Select collection mode...</option>
+                {COLLECTION_MODE_OPTIONS.map((mode) => (
+                  <option key={mode} value={mode}>
+                    {mode}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="up-collector-name"
+              className="block text-xs font-semibold text-[var(--ink-secondary)] mb-1"
+            >
+              Collector Name *
+            </label>
+            <select
+              id="up-collector-name"
+              name="collectorName"
+              required
+              value={collectorName}
+              onChange={(e) => setCollectorName(e.target.value)}
+              className="field-input"
+            >
+              <option value="">Select collector...</option>
+              {(collectorOptions ?? []).map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </div>
 
           <div>
             <label
