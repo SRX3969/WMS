@@ -122,10 +122,7 @@ export const createReceipt = mutation({
       throw new Error("Customer / Name is required.");
     }
 
-    const collectorName = args.collectorName?.trim() || "";
-    if (!collectorName) {
-      throw new Error("Collector Name is required.");
-    }
+    const collectorName = args.collectorName?.trim() || undefined;
 
     const collectionMode = args.collectionMode?.trim() || "";
     if (!collectionMode) {
@@ -146,18 +143,18 @@ export const createReceipt = mutation({
 
     if (args.receiptType === "collector") {
       if (!args.accountNo?.trim()) {
-        throw new Error("Account No is required for Collector receipts.");
+        throw new Error("Account No is required for Cash Receipts.");
       }
       if (!args.receiptNo?.trim()) {
-        throw new Error("Receipt No is required for Collector receipts.");
+        throw new Error("Receipt No is required for Cash Receipts.");
       }
       normalizedPrimaryDate = normalizeDate(args.date);
     } else {
       if (!args.loanNo?.trim()) {
-        throw new Error("Loan No is required for Loan / UTR receipts.");
+        throw new Error("Loan No is required for Online Payments.");
       }
       if (!args.utr?.trim()) {
-        throw new Error("UTR is required for Loan / UTR receipts.");
+        throw new Error("UTR is required for Online Payments.");
       }
       const pingRaw = args.pingDate?.trim() || args.date.trim();
       normalizedPrimaryDate = normalizeDate(pingRaw);
@@ -196,8 +193,10 @@ export const createReceipt = mutation({
     if (duplicate) {
       throw new Error(
         `Duplicate entry blocked: a ${
-          duplicate.receiptType === "collector" ? "Collector" : "Loan / UTR"
-        } receipt for ${duplicate.customerName} (₹${
+          duplicate.receiptType === "collector"
+            ? "Cash Receipt"
+            : "Online Payment"
+        } for ${duplicate.customerName} (₹${
           duplicate.amountFormatted
         }, ${duplicate.receiptDateDisplay}, ${
           duplicate.receiptTimeDisplay
@@ -313,11 +312,8 @@ export const updateReceipt = mutation({
 
     const collectorName =
       args.collectorName !== undefined
-        ? args.collectorName.trim()
-        : existing.collectorName ?? "";
-    if (!collectorName) {
-      throw new Error("Collector Name is required.");
-    }
+        ? args.collectorName.trim() || undefined
+        : existing.collectorName;
 
     const collectionType =
       args.collectionType !== undefined
@@ -337,18 +333,18 @@ export const updateReceipt = mutation({
 
     if (args.receiptType === "collector") {
       if (!args.accountNo?.trim()) {
-        throw new Error("Account No is required for Collector receipts.");
+        throw new Error("Account No is required for Cash Receipts.");
       }
       if (!args.receiptNo?.trim()) {
-        throw new Error("Receipt No is required for Collector receipts.");
+        throw new Error("Receipt No is required for Cash Receipts.");
       }
       normalizedPrimaryDate = normalizeDate(args.date);
     } else {
       if (!args.loanNo?.trim()) {
-        throw new Error("Loan No is required for Loan / UTR receipts.");
+        throw new Error("Loan No is required for Online Payments.");
       }
       if (!args.utr?.trim()) {
-        throw new Error("UTR is required for Loan / UTR receipts.");
+        throw new Error("UTR is required for Online Payments.");
       }
       const pingRaw = args.pingDate?.trim() || args.date.trim();
       normalizedPrimaryDate = normalizeDate(pingRaw);
@@ -586,7 +582,6 @@ export const listReceipts = query({
         item.uploadedByName ??
         userDisplayMap.get(item.uploadedBy) ??
         item.uploadedByUsername;
-      const collectorName = item.collectorName ?? "";
       const collectionType = item.collectionType ?? "";
       const collectionMode = item.collectionMode ?? "";
       const uploadDate = item.uploadDate ?? uploadIst.iso;
@@ -598,7 +593,6 @@ export const listReceipts = query({
       return {
         ...item,
         uploadedByName,
-        collectorName,
         collectionType,
         collectionMode,
         uploadDate,
@@ -636,7 +630,7 @@ export const listReceipts = query({
       }
 
       if (tokens.length > 0) {
-        const fallbackSearch = `${item.searchText} ${item.uploadedByName.toLowerCase()} ${item.collectorName.toLowerCase()} ${item.collectionType.toLowerCase()} ${item.collectionMode.toLowerCase()} ${item.uploadDate} ${item.uploadDateDisplay} ${item.uploadTime} ${item.uploadTimeDisplay.toLowerCase()}`;
+        const fallbackSearch = `${item.searchText} ${item.uploadedByName.toLowerCase()} ${item.collectionType.toLowerCase()} ${item.collectionMode.toLowerCase()} ${item.uploadDate} ${item.uploadDateDisplay} ${item.uploadTime} ${item.uploadTimeDisplay.toLowerCase()}`;
         for (const t of tokens) {
           if (!fallbackSearch.includes(t)) return false;
         }

@@ -5,7 +5,10 @@ import { Loader2, UserPlus, X } from "lucide-react";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { api } from "../../convex/_generated/api";
 import { Id } from "../../convex/_generated/dataModel";
-import { useDialogLightDismiss } from "@/lib/dialogLightDismiss";
+import {
+  closeDialogAnimated,
+  useDialogLightDismiss,
+} from "@/lib/dialogLightDismiss";
 
 interface AdminUsersDialogProps {
   open: boolean;
@@ -25,18 +28,12 @@ export function AdminUsersDialog({
     api.auth.listCompanyUsers,
     open ? { token } : "skip"
   );
-  const collectors = useQuery(
-    api.collectors.listCollectorsAdmin,
-    open ? { token } : "skip"
-  );
   const collectionTypes = useQuery(
     api.collectionOptions.listCollectionTypesAdmin,
     open ? { token } : "skip"
   );
   const createUser = useMutation(api.auth.createCompanyUser);
   const toggleActive = useMutation(api.auth.toggleUserActive);
-  const addCollector = useMutation(api.collectors.addCollector);
-  const toggleCollector = useMutation(api.collectors.toggleCollectorActive);
   const addCollectionType = useMutation(
     api.collectionOptions.addCollectionType
   );
@@ -50,10 +47,6 @@ export function AdminUsersDialog({
   const [role, setRole] = useState<"staff" | "admin">("staff");
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  const [collectorNameInput, setCollectorNameInput] = useState("");
-  const [addingCollector, setAddingCollector] = useState(false);
-  const [collectorError, setCollectorError] = useState<string | null>(null);
 
   const [collectionTypeInput, setCollectionTypeInput] = useState("");
   const [addingCollectionType, setAddingCollectionType] = useState(false);
@@ -73,7 +66,7 @@ export function AdminUsersDialog({
     if (open && !dialog.open) {
       dialog.showModal();
     } else if (!open && dialog.open) {
-      dialog.close();
+      void closeDialogAnimated(dialog);
     }
   }, [open]);
 
@@ -99,25 +92,6 @@ export function AdminUsersDialog({
       );
     } finally {
       setSubmitting(false);
-    }
-  }
-
-  async function handleAddCollector(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setCollectorError(null);
-    setAddingCollector(true);
-    try {
-      await addCollector({
-        token,
-        name: collectorNameInput,
-      });
-      setCollectorNameInput("");
-    } catch (err) {
-      setCollectorError(
-        err instanceof Error ? err.message : "Could not add collector."
-      );
-    } finally {
-      setAddingCollector(false);
     }
   }
 
@@ -161,9 +135,9 @@ export function AdminUsersDialog({
         </div>
         <button
           type="button"
-          onClick={onClose}
+          onClick={() => void closeDialogAnimated(dialogRef.current)}
           aria-label="Close user management"
-          className="min-w-10 min-h-10 inline-flex items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+          className="btn-tactile min-w-10 min-h-10 inline-flex items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
         >
           <X className="w-4 h-4" aria-hidden="true" />
         </button>
@@ -197,7 +171,7 @@ export function AdminUsersDialog({
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
                 className="field-input"
-                placeholder="Collector Name"
+                placeholder="Staff Full Name"
               />
             </div>
 
@@ -219,7 +193,7 @@ export function AdminUsersDialog({
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 className="field-input"
-                placeholder="collector01"
+                placeholder="staff01"
               />
             </div>
 
@@ -335,88 +309,6 @@ export function AdminUsersDialog({
           )}
         </div>
 
-        {/* Collector Name Dropdown Directory */}
-        <div className="pt-4 border-t border-[var(--border-subtle)] space-y-3">
-          <div>
-            <h2 className="text-sm font-bold text-[var(--ink-primary)]">
-              Collector Dropdown Names
-            </h2>
-            <p className="text-xs text-[var(--ink-muted)]">
-              Active team accounts above appear in the Collector dropdown automatically. Add extra field collector names here if they do not have a login.
-            </p>
-          </div>
-
-          <form onSubmit={handleAddCollector} className="flex gap-2">
-            <label htmlFor="new-collector-name" className="visually-hidden">
-              Collector Name
-            </label>
-            <input
-              id="new-collector-name"
-              type="text"
-              required
-              minLength={2}
-              value={collectorNameInput}
-              onChange={(e) => setCollectorNameInput(e.target.value)}
-              className="field-input flex-1"
-              placeholder="e.g. Rajesh Kumar"
-            />
-            <button
-              type="submit"
-              disabled={addingCollector}
-              className="px-4 min-h-11 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
-            >
-              {addingCollector && (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-              )}
-              Add Collector
-            </button>
-          </form>
-
-          {collectorError && (
-            <div
-              role="alert"
-              className="rounded-lg border border-red-200 bg-[var(--danger-bg)] px-3 py-2 text-xs text-[var(--danger)]"
-            >
-              {collectorError}
-            </div>
-          )}
-
-          {collectors && collectors.length > 0 && (
-            <ul className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-white">
-              {collectors.map((c) => (
-                <li
-                  key={c._id}
-                  className="px-4 py-2.5 flex items-center justify-between gap-3"
-                >
-                  <span className="text-sm font-medium text-[var(--ink-primary)] truncate">
-                    {c.name}{" "}
-                    <span className="text-xs text-[var(--ink-muted)]">
-                      ({c.active ? "Active" : "Hidden"})
-                    </span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void toggleCollector({
-                        token,
-                        collectorId: c._id,
-                        active: !c.active,
-                      })
-                    }
-                    className={`px-3 min-h-8 rounded-md border text-xs font-semibold cursor-pointer ${
-                      c.active
-                        ? "border-red-200 text-[var(--danger)] hover:bg-[var(--danger-bg)]"
-                        : "border-blue-200 text-[var(--accent-ink)] hover:bg-[var(--accent-soft)]"
-                    }`}
-                  >
-                    {c.active ? "Hide" : "Activate"}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-
         {/* Collection Type Dropdown Options */}
         <div className="pt-4 border-t border-[var(--border-subtle)] space-y-3">
           <div>
@@ -428,7 +320,7 @@ export function AdminUsersDialog({
             </p>
           </div>
 
-          <form onSubmit={handleAddCollectionType} className="flex gap-2">
+          <form onSubmit={handleAddCollectionType} className="flex flex-col sm:flex-row gap-2">
             <label htmlFor="new-collection-type" className="visually-hidden">
               Collection Type Option
             </label>

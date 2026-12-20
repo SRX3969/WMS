@@ -264,12 +264,12 @@ export function AppSidebar({
                   },
                   {
                     id: "collector" as const,
-                    label: "Collector Receipts",
+                    label: "Cash Receipts",
                     icon: Wallet,
                   },
                   {
                     id: "loan" as const,
-                    label: "Loan / UTR",
+                    label: "Online Payments",
                     icon: ReceiptText,
                   },
                 ] as const
@@ -394,7 +394,7 @@ export function AppSidebar({
               </div>
               {!isCompact && (
                 <div className="min-w-0">
-                  <p className="text-xs font-bold text-[var(--ink-primary)] truncate">
+                  <p className="text-xs font-semibold text-[var(--ink-primary)] truncate">
                     {user.displayName}
                   </p>
                   <p className="text-[11px] font-mono-tabular text-[var(--ink-muted)] truncate">
@@ -448,7 +448,7 @@ export function AppSidebar({
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <span className="text-sm font-bold tracking-tight text-[var(--ink-primary)] truncate">
+                  <span className="text-sm font-semibold tracking-tight text-[var(--ink-primary)] truncate">
                     WMS Finserv
                   </span>
                   <span className="w-2 h-2 rounded-full bg-emerald-600 shrink-0" />
@@ -512,7 +512,7 @@ export function AppSidebar({
                   />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-sm font-bold text-[var(--ink-primary)] truncate">
+                  <p className="text-sm font-semibold tracking-tight text-[var(--ink-primary)] truncate">
                     WMS Finserv
                   </p>
                   <p className="text-[11px] text-[var(--ink-muted)] truncate">

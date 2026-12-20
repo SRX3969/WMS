@@ -53,7 +53,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
 
   return (
     <main className="min-h-dvh flex flex-col items-center justify-center px-4 py-8 sm:py-12">
-      <div className="w-full max-w-md bg-white border border-[var(--border-subtle)] rounded-2xl overflow-hidden shadow-sm">
+      <div className="motion-enter w-full max-w-md bg-white border border-[var(--border-subtle)] rounded-2xl overflow-hidden shadow-sm">
         {/* Brand Accent Bar: WMS Cobalt Blue + Finserv Orange */}
         <div className="h-1.5 w-full flex" aria-hidden="true">
           <div className="flex-1 bg-[var(--accent)]" />
@@ -76,7 +76,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
               <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--loan-ink)]">
                 WMS Finserv • Internal Portal
               </p>
-              <h1 className="text-xl font-bold tracking-tight text-[var(--ink-primary)] mt-0.5">
+              <h1 className="text-xl font-semibold tracking-tight text-[var(--ink-primary)] mt-0.5">
                 {needsInitialAdmin
                   ? "Create Company Admin Account"
                   : "Receipt Ledger Sign In"}
@@ -193,7 +193,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
               {errorMsg && (
                 <div
                   role="alert"
-                  className="rounded-lg border border-red-200 bg-[var(--danger-bg)] px-3.5 py-2.5 text-sm text-[var(--danger)]"
+                  className="motion-enter rounded-lg border border-red-200 bg-[var(--danger-bg)] px-3.5 py-2.5 text-sm text-[var(--danger)]"
                 >
                   {errorMsg}
                 </div>
@@ -202,7 +202,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full min-h-11 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                className="btn-tactile w-full min-h-11 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 text-white font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
               >
                 <LockKeyhole className="w-4 h-4" aria-hidden="true" />
                 {submitting

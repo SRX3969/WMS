@@ -21,8 +21,14 @@ import {
 } from "react";
 import { api } from "../../convex/_generated/api";
 import { Id } from "../../convex/_generated/dataModel";
-import { COLLECTION_MODE_OPTIONS } from "@/lib/collectionModes";
-import { useDialogLightDismiss } from "@/lib/dialogLightDismiss";
+import {
+  COLLECTION_MODE_OPTIONS,
+  mergeCollectionTypeOptions,
+} from "@/lib/collectionModes";
+import {
+  closeDialogAnimated,
+  useDialogLightDismiss,
+} from "@/lib/dialogLightDismiss";
 
 interface UploadReceiptDialogProps {
   open: boolean;
@@ -74,13 +80,12 @@ export function UploadReceiptDialog({
   const extractReceipt = useAction(api.ocr.extractReceiptFromImage);
   const createReceipt = useMutation(api.receipts.createReceipt);
   const discardUploadedFile = useMutation(api.receipts.discardUploadedFile);
-  const collectorOptions = useQuery(
-    api.collectors.listCollectorOptions,
-    open ? { token } : "skip"
-  );
   const collectionTypeOptions = useQuery(
     api.collectionOptions.listCollectionTypes,
     open ? { token } : "skip"
+  );
+  const resolvedCollectionTypeOptions = mergeCollectionTypeOptions(
+    collectionTypeOptions
   );
 
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -98,7 +103,6 @@ export function UploadReceiptDialog({
 
   const [receiptType, setReceiptType] = useState<ReceiptType>("collector");
   const [fields, setFields] = useState<FormFields>(EMPTY_FIELDS);
-  const [collectorName, setCollectorName] = useState("");
   const [collectionType, setCollectionType] = useState("");
   const [collectionMode, setCollectionMode] = useState("");
   const [extractionSource, setExtractionSource] = useState<"gemini" | "manual">(
@@ -144,7 +148,7 @@ export function UploadReceiptDialog({
     if (open && !dialog.open) {
       dialog.showModal();
     } else if (!open && dialog.open) {
-      dialog.close();
+      void closeDialogAnimated(dialog);
     }
   }, [open]);
 
@@ -165,7 +169,6 @@ export function UploadReceiptDialog({
     setOcrStatus(null);
     setReceiptType("collector");
     setFields(EMPTY_FIELDS);
-    setCollectorName("");
     setCollectionType("");
     setCollectionMode("");
     setExtractionSource("manual");
@@ -178,6 +181,15 @@ export function UploadReceiptDialog({
     }
     resetAll();
     onClose();
+  }
+
+  function requestClose() {
+    const dialog = dialogRef.current;
+    if (dialog?.open) {
+      void closeDialogAnimated(dialog);
+    } else {
+      handleClose();
+    }
   }
 
   async function processFile(file: File) {
@@ -249,8 +261,8 @@ export function UploadReceiptDialog({
           tone: "success",
           text: `Recognized as ${
             detectedType === "collector"
-              ? "Collector Receipt"
-              : "Loan / UTR Receipt"
+              ? "Cash Receipt"
+              : "Online Payment"
           } (${result.confidence ?? "high"} confidence). Review fields before saving.`,
         });
       } else {
@@ -312,11 +324,6 @@ export function UploadReceiptDialog({
       return;
     }
 
-    if (!collectorName.trim()) {
-      setSaveError("Please select a Collector Name.");
-      return;
-    }
-
     if (!collectionType.trim()) {
       setSaveError("Please select a Collection Type.");
       return;
@@ -345,7 +352,6 @@ export function UploadReceiptDialog({
         loanNo: receiptType === "loan" ? fields.loanNo : undefined,
         utr: receiptType === "loan" ? fields.utr : undefined,
         pingDate: receiptType === "loan" ? fields.pingDate : undefined,
-        collectorName: collectorName.trim(),
         collectionType: collectionType.trim(),
         collectionMode: collectionMode.trim(),
         storageId,
@@ -389,14 +395,14 @@ export function UploadReceiptDialog({
             Upload &amp; Recognize Receipt
           </h1>
           <p className="text-xs text-[var(--ink-muted)]">
-            Drop, tap to upload, or paste (Ctrl+V) a Collector or Loan/UTR image
+            Drop, tap to upload, or paste (Ctrl+V) a Cash Receipt or Online Payment image
           </p>
         </div>
         <button
           type="button"
-          onClick={handleClose}
+          onClick={requestClose}
           aria-label="Close upload dialog"
-          className="min-w-10 min-h-10 inline-flex items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+          className="btn-tactile min-w-10 min-h-10 inline-flex items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
         >
           <X className="w-4 h-4" aria-hidden="true" />
         </button>
@@ -490,7 +496,7 @@ export function UploadReceiptDialog({
           {ocrStatus && !uploadingImage && !extracting && (
             <div
               role="status"
-              className={`flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs ${
+              className={`motion-enter flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs ${
                 ocrStatus.tone === "success"
                   ? "border-blue-200 bg-[var(--accent-soft)] text-[var(--accent-ink)]"
                   : ocrStatus.tone === "warning"
@@ -533,7 +539,7 @@ export function UploadReceiptDialog({
                   onChange={() => setReceiptType("collector")}
                   className="accent-[var(--accent)]"
                 />
-                <span>Collector Receipt</span>
+                <span>Cash Receipt</span>
               </label>
 
               <label
@@ -551,7 +557,7 @@ export function UploadReceiptDialog({
                   onChange={() => setReceiptType("loan")}
                   className="accent-[var(--loan-accent)]"
                 />
-                <span>Loan / UTR Receipt</span>
+                <span>Online Payment</span>
               </label>
             </div>
           </fieldset>
@@ -827,17 +833,12 @@ export function UploadReceiptDialog({
                 className="field-input"
               >
                 <option value="">Select collection type...</option>
-                {(collectionTypeOptions ?? []).map((opt) => (
+                {resolvedCollectionTypeOptions.map((opt) => (
                   <option key={opt} value={opt}>
                     {opt}
                   </option>
                 ))}
               </select>
-              {collectionTypeOptions && collectionTypeOptions.length === 0 && (
-                <p className="text-[11px] text-[var(--loan-ink)] mt-1">
-                  No collection types added yet — add them in Team settings.
-                </p>
-              )}
             </div>
 
             <div>
@@ -867,30 +868,6 @@ export function UploadReceiptDialog({
 
           <div>
             <label
-              htmlFor="up-collector-name"
-              className="block text-xs font-semibold text-[var(--ink-secondary)] mb-1"
-            >
-              Collector Name *
-            </label>
-            <select
-              id="up-collector-name"
-              name="collectorName"
-              required
-              value={collectorName}
-              onChange={(e) => setCollectorName(e.target.value)}
-              className="field-input"
-            >
-              <option value="">Select collector...</option>
-              {(collectorOptions ?? []).map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label
               htmlFor="up-notes"
               className="block text-xs font-semibold text-[var(--ink-secondary)] mb-1"
             >
@@ -903,14 +880,14 @@ export function UploadReceiptDialog({
               value={fields.notes}
               onChange={(e) => updateField("notes", e.target.value)}
               className="field-input"
-              placeholder="Collector remark or branch tag"
+              placeholder="Remark or branch tag"
             />
           </div>
 
           {isDuplicate && (
             <div
               role="alert"
-              className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-950 flex items-start gap-2.5"
+              className="motion-enter rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-950 flex items-start gap-2.5"
             >
               <AlertTriangle
                 className="w-4 h-4 shrink-0 mt-0.5 text-amber-700"
@@ -929,7 +906,7 @@ export function UploadReceiptDialog({
           {saveError && (
             <div
               role="alert"
-              className="rounded-lg border border-red-200 bg-[var(--danger-bg)] px-3.5 py-2.5 text-sm text-[var(--danger)]"
+              className="motion-enter rounded-lg border border-red-200 bg-[var(--danger-bg)] px-3.5 py-2.5 text-sm text-[var(--danger)]"
             >
               {saveError}
             </div>
@@ -938,8 +915,8 @@ export function UploadReceiptDialog({
           <div className="pt-2 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 border-t border-[var(--border-subtle)]">
             <button
               type="button"
-              onClick={handleClose}
-              className="w-full sm:w-auto px-4 min-h-11 rounded-lg border border-[var(--border-strong)] bg-white text-sm font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+              onClick={requestClose}
+              className="btn-tactile w-full sm:w-auto px-4 min-h-11 rounded-lg border border-[var(--border-strong)] bg-white text-sm font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
             >
               Cancel
             </button>
@@ -948,7 +925,7 @@ export function UploadReceiptDialog({
               disabled={
                 saving || uploadingImage || extracting || !storageId || isDuplicate
               }
-              className="w-full sm:w-auto px-5 min-h-11 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+              className="btn-tactile w-full sm:w-auto px-5 min-h-11 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               {saving ? (
                 <>

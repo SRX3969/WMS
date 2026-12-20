@@ -10,7 +10,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { CSSProperties, useMemo, useState } from "react";
 import { api } from "../../convex/_generated/api";
 import { Id } from "../../convex/_generated/dataModel";
 import { formatCurrencyINR, formatTodayISO, getInitials } from "@/lib/dateHelpers";
@@ -117,7 +117,7 @@ export function AdminUserActivityView({
     const items = selectedUserReceipts?.items ?? [];
     return (
       <div className="space-y-4 sm:space-y-5">
-        <div className="bg-white border border-[var(--border-subtle)] rounded-2xl p-4 sm:p-5 space-y-4">
+        <div className="motion-enter bg-white border border-[var(--border-subtle)] rounded-2xl p-4 sm:p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <button
@@ -133,7 +133,7 @@ export function AdminUserActivityView({
               </button>
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <h2 className="text-base sm:text-lg font-bold text-[var(--ink-primary)] truncate">
+                  <h2 className="text-base sm:text-lg font-semibold tracking-tight text-[var(--ink-primary)] truncate">
                     {selectedUser.displayName}
                   </h2>
                   <span className="text-xs font-mono-tabular text-[var(--ink-muted)]">
@@ -157,7 +157,7 @@ export function AdminUserActivityView({
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
               <label htmlFor="switch-activity-user" className="visually-hidden">
                 Switch user
               </label>
@@ -168,7 +168,7 @@ export function AdminUserActivityView({
                   setSelectedUserId(e.target.value as Id<"users">);
                   setDetailSearch("");
                 }}
-                className="min-h-10 px-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-semibold text-[var(--ink-primary)]"
+                className="flex-1 sm:flex-initial min-w-0 min-h-10 px-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-semibold text-[var(--ink-primary)] truncate"
               >
                 {(summaryRows ?? []).map((u) => (
                   <option key={u._id} value={u._id}>
@@ -181,7 +181,7 @@ export function AdminUserActivityView({
                 type="button"
                 onClick={handleExportUserExcel}
                 disabled={items.length === 0 || exporting}
-                className="px-3.5 min-h-10 rounded-lg border border-[var(--border-strong)] bg-white hover:bg-[var(--bg-subtle)] disabled:opacity-40 text-xs font-semibold text-[var(--ink-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+                className="px-3.5 min-h-10 rounded-lg border border-[var(--border-strong)] bg-white hover:bg-[var(--bg-subtle)] disabled:opacity-40 text-xs font-semibold text-[var(--ink-primary)] inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5" aria-hidden="true" />
                 {exporting ? "Exporting..." : "Export Excel"}
@@ -202,8 +202,8 @@ export function AdminUserActivityView({
               type="search"
               value={detailSearch}
               onChange={(e) => setDetailSearch(e.target.value)}
-              placeholder={`Filter uploads by ${selectedUser.displayName} (Customer, LAN, Receipt/UTR, Collection Type/Mode)...`}
-              className="field-input pl-10 pr-10"
+              placeholder={`Filter ${selectedUser.displayName}'s uploads...`}
+              className="field-input min-h-10 py-1.5 pl-10 pr-10 text-base sm:text-sm"
             />
             {detailSearch && (
               <button
@@ -218,7 +218,7 @@ export function AdminUserActivityView({
           </div>
         </div>
 
-        <div className="bg-white border border-[var(--border-subtle)] rounded-2xl overflow-hidden">
+        <div className="motion-enter sm:bg-white sm:border sm:border-[var(--border-subtle)] sm:rounded-2xl overflow-hidden">
           {selectedUserReceipts === undefined ? (
             <div className="p-6 space-y-3 animate-pulse">
               <div className="h-4 w-48 bg-[var(--bg-subtle)] rounded" />
@@ -237,7 +237,7 @@ export function AdminUserActivityView({
             >
               <table className="ledger-table text-left">
                 <thead>
-                  <tr className="border-b border-[var(--border-subtle)] text-[11px] font-bold uppercase tracking-wider text-[var(--ink-secondary)]">
+                  <tr className="border-b border-[var(--border-subtle)] text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-secondary)]">
                     <th scope="col" className="px-3 py-3 whitespace-nowrap">
                       SL
                     </th>
@@ -252,9 +252,6 @@ export function AdminUserActivityView({
                     </th>
                     <th scope="col" className="px-3 py-3 whitespace-nowrap">
                       Collection Type &amp; Mode
-                    </th>
-                    <th scope="col" className="px-3 py-3 whitespace-nowrap">
-                      Collector
                     </th>
                     <th scope="col" className="px-3 py-3 whitespace-nowrap">
                       Upload Date &amp; Time
@@ -299,7 +296,7 @@ export function AdminUserActivityView({
                         </td>
                         <th
                           scope="row"
-                          className="px-3 py-3 font-bold text-[var(--ink-primary)]"
+                          className="px-3 py-3 font-semibold text-[var(--ink-primary)]"
                         >
                           <div className="flex items-center gap-2.5">
                             <div className="w-8 h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] overflow-hidden shrink-0 flex items-center justify-center">
@@ -337,42 +334,42 @@ export function AdminUserActivityView({
                           data-label="Collection Type & Mode"
                           className="px-3 py-3 text-xs text-[var(--ink-secondary)]"
                         >
-                          <div className="font-semibold text-[var(--ink-primary)]">
-                            {item.collectionType || "—"}
+                          <div>
+                            <div className="font-semibold text-[var(--ink-primary)]">
+                              {item.collectionType || "—"}
+                            </div>
+                            <div className="text-[11px] text-[var(--ink-muted)]">
+                              {item.collectionMode || "—"}
+                            </div>
                           </div>
-                          <div className="text-[11px] text-[var(--ink-muted)]">
-                            {item.collectionMode || "—"}
-                          </div>
-                        </td>
-                        <td
-                          data-label="Collector"
-                          className="px-3 py-3 text-xs font-medium text-[var(--ink-primary)] whitespace-nowrap"
-                        >
-                          {item.collectorName || "—"}
                         </td>
                         <td
                           data-label="Upload Time"
                           className="px-3 py-3 font-mono-tabular text-xs text-[var(--ink-primary)] whitespace-nowrap"
                         >
-                          <div className="font-semibold">
-                            {item.uploadDateDisplay}
-                          </div>
-                          <div className="text-[11px] text-[var(--ink-muted)]">
-                            {item.uploadTimeDisplay}
+                          <div>
+                            <div className="font-semibold">
+                              {item.uploadDateDisplay}
+                            </div>
+                            <div className="text-[11px] text-[var(--ink-muted)]">
+                              {item.uploadTimeDisplay}
+                            </div>
                           </div>
                         </td>
                         <td
                           data-label="Receipt Time"
                           className="px-3 py-3 font-mono-tabular text-xs text-[var(--ink-secondary)] whitespace-nowrap"
                         >
-                          <div>{item.receiptDateDisplay}</div>
-                          <div className="text-[11px] text-[var(--ink-muted)]">
-                            {item.receiptTimeDisplay}
+                          <div>
+                            <div>{item.receiptDateDisplay}</div>
+                            <div className="text-[11px] text-[var(--ink-muted)]">
+                              {item.receiptTimeDisplay}
+                            </div>
                           </div>
                         </td>
                         <td
                           data-label="Bill Amount"
-                          className="px-3 py-3 font-mono-tabular font-bold text-[var(--ink-primary)] sm:text-right whitespace-nowrap"
+                          className="px-3 py-3 font-mono-tabular font-semibold text-[var(--ink-primary)] sm:text-right whitespace-nowrap"
                         >
                           ₹{item.amountFormatted}
                         </td>
@@ -442,13 +439,16 @@ export function AdminUserActivityView({
       {/* Team Summary Strip */}
       <section
         aria-label="User activity summary"
-        className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3"
+        className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3"
       >
-        <div className="bg-white border border-[var(--border-subtle)] rounded-xl px-4 py-3">
+        <div
+          style={{ "--enter-delay": "0ms" } as CSSProperties}
+          className="interactive-card motion-enter bg-white border border-[var(--border-subtle)] rounded-xl p-2.5 sm:px-4 sm:py-3"
+        >
           <p className="text-[11px] sm:text-xs font-medium text-[var(--ink-muted)]">
             Team Logins
           </p>
-          <p className="text-base sm:text-xl font-bold font-mono-tabular text-[var(--ink-primary)] mt-0.5">
+          <p className="text-[15px] sm:text-xl font-semibold tracking-tight font-mono-tabular text-[var(--ink-primary)] mt-0.5">
             {summaryRows ? `${totals.activeUsers} / ${totals.totalUsers}` : "—"}
           </p>
           <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">
@@ -456,11 +456,14 @@ export function AdminUserActivityView({
           </p>
         </div>
 
-        <div className="bg-white border border-[var(--border-subtle)] border-l-4 border-l-[var(--accent)] rounded-xl px-4 py-3">
+        <div
+          style={{ "--enter-delay": "40ms" } as CSSProperties}
+          className="interactive-card motion-enter bg-white border border-[var(--border-subtle)] border-l-4 border-l-[var(--accent)] rounded-xl p-2.5 sm:px-4 sm:py-3"
+        >
           <p className="text-[11px] sm:text-xs font-medium text-[var(--ink-muted)]">
             Uploaded Today
           </p>
-          <p className="text-base sm:text-xl font-bold font-mono-tabular text-[var(--accent-ink)] mt-0.5 truncate">
+          <p className="text-[15px] sm:text-xl font-semibold tracking-tight font-mono-tabular text-[var(--accent-ink)] mt-0.5 truncate">
             {summaryRows ? formatCurrencyINR(totals.todayAmount) : "—"}
           </p>
           <p className="text-[11px] font-mono-tabular text-[var(--ink-muted)] mt-0.5">
@@ -472,11 +475,14 @@ export function AdminUserActivityView({
           </p>
         </div>
 
-        <div className="bg-white border border-[var(--border-subtle)] border-l-4 border-l-[var(--loan-accent)] rounded-xl px-4 py-3">
+        <div
+          style={{ "--enter-delay": "80ms" } as CSSProperties}
+          className="interactive-card motion-enter bg-white border border-[var(--border-subtle)] border-l-4 border-l-[var(--loan-accent)] rounded-xl p-2.5 sm:px-4 sm:py-3"
+        >
           <p className="text-[11px] sm:text-xs font-medium text-[var(--ink-muted)]">
             All-Time Logged
           </p>
-          <p className="text-base sm:text-xl font-bold font-mono-tabular text-[var(--loan-ink)] mt-0.5 truncate">
+          <p className="text-[15px] sm:text-xl font-semibold tracking-tight font-mono-tabular text-[var(--loan-ink)] mt-0.5 truncate">
             {summaryRows ? formatCurrencyINR(totals.totalAmount) : "—"}
           </p>
           <p className="text-[11px] font-mono-tabular text-[var(--ink-muted)] mt-0.5">
@@ -488,11 +494,14 @@ export function AdminUserActivityView({
           </p>
         </div>
 
-        <div className="bg-white border border-[var(--border-subtle)] rounded-xl px-4 py-3">
+        <div
+          style={{ "--enter-delay": "120ms" } as CSSProperties}
+          className="interactive-card motion-enter bg-white border border-[var(--border-subtle)] rounded-xl p-2.5 sm:px-4 sm:py-3"
+        >
           <p className="text-[11px] sm:text-xs font-medium text-[var(--ink-muted)]">
             Pending Main DB
           </p>
-          <p className="text-base sm:text-xl font-bold font-mono-tabular text-[var(--ink-primary)] mt-0.5">
+          <p className="text-[15px] sm:text-xl font-semibold tracking-tight font-mono-tabular text-[var(--ink-primary)] mt-0.5">
             {summaryRows ? totals.pendingMainDb : "—"}
           </p>
           <p className="text-[11px] text-[var(--ink-muted)] mt-0.5">
@@ -504,7 +513,7 @@ export function AdminUserActivityView({
       {/* Search Users */}
       <div className="bg-white border border-[var(--border-subtle)] rounded-2xl p-3.5 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-sm sm:text-base font-bold text-[var(--ink-primary)] flex items-center gap-2">
+          <h2 className="text-sm sm:text-base font-semibold tracking-tight text-[var(--ink-primary)] flex items-center gap-2">
             <UserCheck
               className="w-4 h-4 text-[var(--accent)]"
               aria-hidden="true"
@@ -535,7 +544,7 @@ export function AdminUserActivityView({
       </div>
 
       {/* Per-User Summary Table */}
-      <div className="bg-white border border-[var(--border-subtle)] rounded-2xl overflow-hidden">
+      <div className="motion-enter sm:bg-white sm:border sm:border-[var(--border-subtle)] sm:rounded-2xl overflow-hidden">
         {summaryRows === undefined ? (
           <div className="p-6 space-y-3 animate-pulse">
             {[1, 2, 3].map((i) => (
@@ -603,7 +612,7 @@ export function AdminUserActivityView({
                   >
                     <th
                       scope="row"
-                      className="px-4 py-3 font-bold text-[var(--ink-primary)]"
+                      className="px-4 py-3 font-semibold text-[var(--ink-primary)]"
                     >
                       <div>{u.displayName}</div>
                       <div className="text-xs font-normal font-mono-tabular text-[var(--ink-muted)]">
@@ -612,50 +621,56 @@ export function AdminUserActivityView({
                       </div>
                     </th>
                     <td data-label="Role" className="px-4 py-3 whitespace-nowrap">
-                      <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                          u.role === "admin"
-                            ? "bg-[var(--accent-soft)] text-[var(--accent-ink)]"
-                            : "bg-[var(--bg-subtle)] text-[var(--ink-secondary)]"
-                        }`}
-                      >
-                        {u.role}
-                      </span>{" "}
-                      <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold ${
-                          u.active
-                            ? "bg-[var(--stamp-bg)] text-[var(--stamp-ink)]"
-                            : "bg-[var(--danger-bg)] text-[var(--danger)]"
-                        }`}
-                      >
-                        {u.active ? "Active" : "Disabled"}
-                      </span>
+                      <div className="flex items-center justify-end sm:justify-start gap-1.5 flex-wrap">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                            u.role === "admin"
+                              ? "bg-[var(--accent-soft)] text-[var(--accent-ink)]"
+                              : "bg-[var(--bg-subtle)] text-[var(--ink-secondary)]"
+                          }`}
+                        >
+                          {u.role}
+                        </span>
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold ${
+                            u.active
+                              ? "bg-[var(--stamp-bg)] text-[var(--stamp-ink)]"
+                              : "bg-[var(--danger-bg)] text-[var(--danger)]"
+                          }`}
+                        >
+                          {u.active ? "Active" : "Disabled"}
+                        </span>
+                      </div>
                     </td>
                     <td
                       data-label="Today"
                       className="px-4 py-3 font-mono-tabular text-xs whitespace-nowrap"
                     >
-                      <div className="font-bold text-[var(--ink-primary)]">
-                        {u.todayCount} {u.todayCount === 1 ? "entry" : "entries"}
-                      </div>
-                      <div className="text-[11px] text-[var(--ink-muted)]">
-                        {formatCurrencyINR(u.todayAmount)}
+                      <div>
+                        <div className="font-bold text-[var(--ink-primary)]">
+                          {u.todayCount} {u.todayCount === 1 ? "entry" : "entries"}
+                        </div>
+                        <div className="text-[11px] text-[var(--ink-muted)]">
+                          {formatCurrencyINR(u.todayAmount)}
+                        </div>
                       </div>
                     </td>
                     <td
                       data-label="Total Uploads"
                       className="px-4 py-3 font-mono-tabular text-xs whitespace-nowrap"
                     >
-                      <div className="font-bold text-[var(--ink-primary)]">
-                        {u.totalCount} total
-                      </div>
-                      <div className="text-[11px] text-[var(--ink-muted)]">
-                        {u.collectorCount} Col • {u.loanCount} Loan
+                      <div>
+                        <div className="font-bold text-[var(--ink-primary)]">
+                          {u.totalCount} total
+                        </div>
+                        <div className="text-[11px] text-[var(--ink-muted)]">
+                          {u.collectorCount} Cash • {u.loanCount} Online
+                        </div>
                       </div>
                     </td>
                     <td
                       data-label="Total Amount"
-                      className="px-4 py-3 font-mono-tabular font-bold text-[var(--ink-primary)] sm:text-right whitespace-nowrap"
+                      className="px-4 py-3 font-mono-tabular font-semibold text-[var(--ink-primary)] sm:text-right whitespace-nowrap"
                     >
                       {formatCurrencyINR(u.totalAmount)}
                     </td>
@@ -663,25 +678,27 @@ export function AdminUserActivityView({
                       data-label="Main DB"
                       className="px-4 py-3 font-mono-tabular text-xs whitespace-nowrap"
                     >
-                      <span className="text-[var(--stamp-ink)] font-semibold">
-                        {u.mainDbYesCount} Yes
-                      </span>{" "}
-                      /{" "}
-                      <span className="text-[var(--ink-muted)]">
-                        {u.mainDbPendingCount} No
-                      </span>
+                      <div>
+                        <span className="text-[var(--stamp-ink)] font-semibold">
+                          {u.mainDbYesCount} Yes
+                        </span>{" "}
+                        /{" "}
+                        <span className="text-[var(--ink-muted)]">
+                          {u.mainDbPendingCount} No
+                        </span>
+                      </div>
                     </td>
                     <td
                       data-label="Last Upload"
                       className="px-4 py-3 font-mono-tabular text-xs text-[var(--ink-secondary)] whitespace-nowrap"
                     >
                       {u.lastUploadAt ? (
-                        <>
+                        <div>
                           <div>{u.lastUploadDateDisplay}</div>
                           <div className="text-[11px] text-[var(--ink-muted)]">
                             {u.lastUploadTimeDisplay}
                           </div>
-                        </>
+                        </div>
                       ) : (
                         "—"
                       )}

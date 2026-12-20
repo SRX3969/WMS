@@ -16,13 +16,18 @@ import {
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { api } from "../../convex/_generated/api";
 import { Doc } from "../../convex/_generated/dataModel";
-import { COLLECTION_MODE_OPTIONS } from "@/lib/collectionModes";
-import { useDialogLightDismiss } from "@/lib/dialogLightDismiss";
+import {
+  COLLECTION_MODE_OPTIONS,
+  mergeCollectionTypeOptions,
+} from "@/lib/collectionModes";
+import {
+  closeDialogAnimated,
+  useDialogLightDismiss,
+} from "@/lib/dialogLightDismiss";
 
 export type ReceiptWithUrl = Doc<"receipts"> & {
   imageUrl: string | null;
   uploadedByName: string;
-  collectorName: string;
   collectionType: string;
   collectionMode: string;
   uploadDate: string;
@@ -49,13 +54,12 @@ export function ReceiptDetailDialog({
   const updateReceipt = useMutation(api.receipts.updateReceipt);
   const deleteReceipt = useMutation(api.receipts.deleteReceipt);
   const setMainDbFlagMutation = useMutation(api.receipts.setMainDbFlag);
-  const collectorOptions = useQuery(
-    api.collectors.listCollectorOptions,
-    receipt ? { token } : "skip"
-  );
   const collectionTypeOptions = useQuery(
     api.collectionOptions.listCollectionTypes,
     receipt ? { token } : "skip"
+  );
+  const resolvedCollectionTypeOptions = mergeCollectionTypeOptions(
+    collectionTypeOptions
   );
 
   const [isEditing, setIsEditing] = useState(false);
@@ -79,7 +83,6 @@ export function ReceiptDetailDialog({
   const [loanNo, setLoanNo] = useState("");
   const [utr, setUtr] = useState("");
   const [pingDate, setPingDate] = useState("");
-  const [collectorName, setCollectorName] = useState("");
   const [collectionType, setCollectionType] = useState("");
   const [collectionMode, setCollectionMode] = useState("");
   const [mainDbFlag, setMainDbFlag] = useState(false);
@@ -97,7 +100,7 @@ export function ReceiptDetailDialog({
     if (receipt && !dialog.open) {
       dialog.showModal();
     } else if (!receipt && dialog.open) {
-      dialog.close();
+      void closeDialogAnimated(dialog);
     }
   }, [receipt]);
 
@@ -117,7 +120,6 @@ export function ReceiptDetailDialog({
     setLoanNo(receipt.loanNo ?? "");
     setUtr(receipt.utr ?? "");
     setPingDate(receipt.pingDateDisplay ?? receipt.receiptDateDisplay);
-    setCollectorName(receipt.collectorName ?? "");
     setCollectionType(receipt.collectionType ?? "");
     setCollectionMode(receipt.collectionMode ?? "");
     setMainDbFlag(receipt.mainDbFlag ?? false);
@@ -139,10 +141,6 @@ export function ReceiptDetailDialog({
     e.preventDefault();
     if (!receipt) return;
     setErrorMsg(null);
-    if (!collectorName.trim()) {
-      setErrorMsg("Please select a Collector Name.");
-      return;
-    }
     setSaving(true);
     try {
       await updateReceipt({
@@ -159,7 +157,6 @@ export function ReceiptDetailDialog({
         loanNo: receiptType === "loan" ? loanNo : undefined,
         utr: receiptType === "loan" ? utr : undefined,
         pingDate: receiptType === "loan" ? pingDate : undefined,
-        collectorName: collectorName.trim(),
         collectionType: collectionType.trim() || undefined,
         collectionMode: collectionMode.trim() || undefined,
         mainDbFlag,
@@ -199,15 +196,25 @@ export function ReceiptDetailDialog({
     setDeleting(true);
     try {
       await deleteReceipt({ token, receiptId: receipt._id });
-      confirmDialogRef.current?.close();
+      await closeDialogAnimated(confirmDialogRef.current);
+      await closeDialogAnimated(dialogRef.current);
       onClose();
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Failed to delete receipt."
       );
-      confirmDialogRef.current?.close();
+      await closeDialogAnimated(confirmDialogRef.current);
     } finally {
       setDeleting(false);
+    }
+  }
+
+  function requestClose() {
+    const dialog = dialogRef.current;
+    if (dialog?.open) {
+      void closeDialogAnimated(dialog);
+    } else {
+      onClose();
     }
   }
 
@@ -236,7 +243,7 @@ export function ReceiptDetailDialog({
                     : "bg-[var(--loan-bg)] text-[var(--loan-ink)]"
                 }`}
               >
-                {isCollector ? "Collector Receipt" : "Loan / UTR Receipt"}
+                {isCollector ? "Cash Receipt" : "Online Payment"}
               </span>
               {receipt.statusBadge && (
                 <span className="inline-flex items-center px-2 py-0.5 rounded bg-[var(--stamp-bg)] text-[var(--stamp-ink)] text-[11px] font-bold uppercase">
@@ -246,7 +253,7 @@ export function ReceiptDetailDialog({
             </div>
             <h1
               id="detail-dialog-title"
-              className="text-base sm:text-lg font-bold text-[var(--ink-primary)] truncate mt-1"
+              className="text-base sm:text-lg font-semibold tracking-tight text-[var(--ink-primary)] truncate mt-1"
             >
               {receipt.customerName} — ₹{receipt.amountFormatted}
             </h1>
@@ -258,7 +265,8 @@ export function ReceiptDetailDialog({
                 <button
                   type="button"
                   onClick={() => setIsEditing(true)}
-                  className="px-2.5 sm:px-3 min-h-10 rounded-lg border border-[var(--border-strong)] bg-white text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] inline-flex items-center gap-1.5 cursor-pointer"
+                  aria-label="Edit receipt"
+                  className="btn-tactile min-w-10 sm:min-w-0 px-2.5 sm:px-3 min-h-10 rounded-lg border border-[var(--border-strong)] bg-white text-xs font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
                   <span className="hidden sm:inline">Edit</span>
@@ -266,7 +274,8 @@ export function ReceiptDetailDialog({
                 <button
                   type="button"
                   onClick={() => confirmDialogRef.current?.showModal()}
-                  className="px-2.5 sm:px-3 min-h-10 rounded-lg border border-red-200 bg-white text-xs font-semibold text-[var(--danger)] hover:bg-[var(--danger-bg)] inline-flex items-center gap-1.5 cursor-pointer"
+                  aria-label="Delete receipt"
+                  className="btn-tactile min-w-10 sm:min-w-0 px-2.5 sm:px-3 min-h-10 rounded-lg border border-red-200 bg-white text-xs font-semibold text-[var(--danger)] hover:bg-[var(--danger-bg)] inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                   <span className="hidden sm:inline">Delete</span>
@@ -275,9 +284,9 @@ export function ReceiptDetailDialog({
             )}
             <button
               type="button"
-              onClick={onClose}
+              onClick={requestClose}
               aria-label="Close receipt details"
-              className="min-w-10 min-h-10 inline-flex items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+              className="btn-tactile min-w-10 min-h-10 inline-flex items-center justify-center rounded-lg border border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
             >
               <X className="w-4 h-4" aria-hidden="true" />
             </button>
@@ -366,7 +375,7 @@ export function ReceiptDetailDialog({
                         : "border-[var(--border-subtle)] bg-white text-[var(--ink-secondary)]"
                     }`}
                   >
-                    Collector Receipt
+                    Cash Receipt
                   </button>
                   <button
                     type="button"
@@ -377,7 +386,7 @@ export function ReceiptDetailDialog({
                         : "border-[var(--border-subtle)] bg-white text-[var(--ink-secondary)]"
                     }`}
                   >
-                    Loan / UTR Receipt
+                    Online Payment
                   </button>
                 </div>
 
@@ -561,14 +570,14 @@ export function ReceiptDetailDialog({
                     >
                       <option value="">Select collection type...</option>
                       {collectionType &&
-                        !(collectionTypeOptions ?? []).includes(
+                        !resolvedCollectionTypeOptions.includes(
                           collectionType
                         ) && (
                           <option value={collectionType}>
                             {collectionType}
                           </option>
                         )}
-                      {(collectionTypeOptions ?? []).map((opt) => (
+                      {resolvedCollectionTypeOptions.map((opt) => (
                         <option key={opt} value={opt}>
                           {opt}
                         </option>
@@ -607,51 +616,22 @@ export function ReceiptDetailDialog({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label
-                      htmlFor="ed-collector"
-                      className="block text-xs font-semibold text-[var(--ink-secondary)] mb-1"
-                    >
-                      Collector Name *
-                    </label>
-                    <select
-                      id="ed-collector"
-                      required
-                      value={collectorName}
-                      onChange={(e) => setCollectorName(e.target.value)}
-                      className="field-input"
-                    >
-                      <option value="">Select collector...</option>
-                      {collectorName &&
-                        !(collectorOptions ?? []).includes(collectorName) && (
-                          <option value={collectorName}>{collectorName}</option>
-                        )}
-                      {(collectorOptions ?? []).map((name) => (
-                        <option key={name} value={name}>
-                          {name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="ed-main-db-flag"
-                      className="block text-xs font-semibold text-[var(--ink-secondary)] mb-1"
-                    >
-                      Main Database Flag
-                    </label>
-                    <select
-                      id="ed-main-db-flag"
-                      value={mainDbFlag ? "yes" : "no"}
-                      onChange={(e) => setMainDbFlag(e.target.value === "yes")}
-                      className="field-input"
-                    >
-                      <option value="no">No (Pending)</option>
-                      <option value="yes">Yes (Entered in Main DB)</option>
-                    </select>
-                  </div>
+                <div>
+                  <label
+                    htmlFor="ed-main-db-flag"
+                    className="block text-xs font-semibold text-[var(--ink-secondary)] mb-1"
+                  >
+                    Main Database Flag
+                  </label>
+                  <select
+                    id="ed-main-db-flag"
+                    value={mainDbFlag ? "yes" : "no"}
+                    onChange={(e) => setMainDbFlag(e.target.value === "yes")}
+                    className="field-input"
+                  >
+                    <option value="no">No (Pending)</option>
+                    <option value="yes">Yes (Entered in Main DB)</option>
+                  </select>
                 </div>
 
                 <div>
@@ -709,7 +689,7 @@ export function ReceiptDetailDialog({
                     <p className="text-xs font-medium text-[var(--ink-muted)]">
                       {isCollector ? "Amount Received" : "Bill Amount"}
                     </p>
-                    <p className="text-2xl font-bold font-mono-tabular text-[var(--ink-primary)] mt-0.5">
+                    <p className="text-2xl font-semibold tracking-tight font-mono-tabular text-[var(--ink-primary)] mt-0.5">
                       ₹ {receipt.amountFormatted}
                     </p>
                   </div>
@@ -733,7 +713,7 @@ export function ReceiptDetailDialog({
                     >
                       {copiedKey === "amount" ? (
                         <Check
-                          className="w-3.5 h-3.5 text-[var(--accent)]"
+                          className="pop-in w-3.5 h-3.5 text-[var(--accent)]"
                           aria-hidden="true"
                         />
                       ) : (
@@ -798,10 +778,6 @@ export function ReceiptDetailDialog({
                     mono
                   />
                   <DetailRow
-                    label="Collector Name"
-                    value={receipt.collectorName || "—"}
-                  />
-                  <DetailRow
                     label="Collection Type"
                     value={receipt.collectionType || "—"}
                   />
@@ -861,8 +837,8 @@ export function ReceiptDetailDialog({
             <button
               type="button"
               autoFocus
-              onClick={() => confirmDialogRef.current?.close()}
-              className="px-4 min-h-10 rounded-lg border border-[var(--border-strong)] bg-white text-sm font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+              onClick={() => void closeDialogAnimated(confirmDialogRef.current)}
+              className="btn-tactile px-4 min-h-10 rounded-lg border border-[var(--border-strong)] bg-white text-sm font-semibold text-[var(--ink-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
             >
               Cancel
             </button>
@@ -870,7 +846,7 @@ export function ReceiptDetailDialog({
               type="button"
               disabled={deleting}
               onClick={handleConfirmDelete}
-              className="px-4 min-h-10 rounded-lg bg-[var(--danger)] hover:bg-red-800 text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              className="btn-tactile px-4 min-h-10 rounded-lg bg-[var(--danger)] hover:bg-red-800 text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
               {deleting && (
                 <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
@@ -921,7 +897,7 @@ function DetailRow({
           >
             {copiedKey === copyKey ? (
               <Check
-                className="w-3.5 h-3.5 text-[var(--accent)]"
+                className="pop-in w-3.5 h-3.5 text-[var(--accent)]"
                 aria-hidden="true"
               />
             ) : (

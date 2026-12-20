@@ -2,15 +2,45 @@ import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { requireSessionUser } from "./auth";
 
+const DEFAULT_COLLECTION_TYPES = [
+  "EMI COLLECTION",
+  "FULL AND FINAL PAYMENT",
+  "PART SETTLEMENT",
+  "FORE-CLOSURE",
+  "PENAL COLLECTION",
+] as const;
+
 export const listCollectionTypes = query({
   args: { token: v.string() },
   handler: async (ctx, args) => {
     await requireSessionUser(ctx, args.token);
     const items = await ctx.db.query("collectionTypes").collect();
-    return items
-      .filter((item) => item.active)
+    const byNormalized = new Map(
+      items.map((item) => [item.normalizedName, item])
+    );
+
+    const defaultKeys = new Set<string>();
+    const result: string[] = [];
+
+    for (const defaultName of DEFAULT_COLLECTION_TYPES) {
+      const key = defaultName.toLowerCase();
+      defaultKeys.add(key);
+      const existing = byNormalized.get(key);
+      if (existing) {
+        if (existing.active) {
+          result.push(existing.name);
+        }
+      } else {
+        result.push(defaultName);
+      }
+    }
+
+    const customActive = items
+      .filter((item) => item.active && !defaultKeys.has(item.normalizedName))
       .sort((a, b) => a.createdAt - b.createdAt)
       .map((item) => item.name);
+
+    return [...result, ...customActive];
   },
 });
 
