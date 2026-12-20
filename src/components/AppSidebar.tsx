@@ -177,7 +177,7 @@ export function AppSidebar({
     return (
       <>
         {/* Navigation Links */}
-        <div className="flex-1 overflow-y-auto px-3 py-3 space-y-5">
+        <div className="flex-1 overflow-y-auto overscroll-contain px-3 py-3 space-y-5">
           <nav aria-label={isMobile ? "Mobile primary" : "Primary"}>
             {!isCompact && (
               <p className="px-2.5 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
@@ -422,10 +422,10 @@ export function AppSidebar({
 
   return (
     <>
-      {/* Desktop Persistent Collapsible Sidebar */}
+      {/* Desktop Persistent Fixed Collapsible Sidebar */}
       <aside
         aria-label="Sidebar navigation"
-        className={`hidden lg:flex flex-col sticky top-0 h-dvh shrink-0 bg-white border-r border-[var(--border-subtle)] transition-[width] duration-200 ${
+        className={`hidden lg:flex flex-col fixed top-1 bottom-0 left-0 z-20 bg-white border-r border-[var(--border-subtle)] will-change-[width] transform-gpu transition-[width] duration-200 ${
           collapsed ? "w-[74px]" : "w-64"
         }`}
       >

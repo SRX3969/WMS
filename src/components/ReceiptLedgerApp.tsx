@@ -357,15 +357,18 @@ export function ReceiptLedgerApp({
   }
 
   return (
-    <div className="min-h-dvh flex flex-col">
-      {/* Top Brand Accent Line */}
-      <div className="h-1 w-full flex shrink-0" aria-hidden="true">
+    <div className="min-h-dvh flex flex-col pt-1">
+      {/* Fixed Top Brand Accent Line */}
+      <div
+        className="fixed top-0 left-0 right-0 z-30 h-1 w-full flex"
+        aria-hidden="true"
+      >
         <div className="flex-1 bg-[var(--accent)]" />
         <div className="w-32 sm:w-56 bg-[var(--loan-accent)]" />
       </div>
 
       <div className="flex-1 flex min-w-0">
-        {/* Persistent Desktop Sidebar + Mobile Swipeable Drawer */}
+        {/* Fixed Desktop Sidebar + Mobile Swipeable Drawer */}
         <AppSidebar
           user={user}
           collapsed={sidebarCollapsed}
@@ -386,9 +389,13 @@ export function ReceiptLedgerApp({
         />
 
         {/* Right Workspace Column */}
-        <div className="flex-1 min-w-0 flex flex-col pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] sm:pb-6">
+        <div
+          className={`flex-1 min-w-0 flex flex-col pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] sm:pb-6 transition-[padding-left] duration-200 ${
+            sidebarCollapsed ? "lg:pl-[74px]" : "lg:pl-64"
+          }`}
+        >
           {/* Compact Page Context Bar */}
-          <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-sm border-b border-[var(--border-subtle)] pt-[env(safe-area-inset-top,0px)]">
+          <header className="sticky top-1 z-20 bg-white border-b border-[var(--border-subtle)] pt-[env(safe-area-inset-top,0px)]">
             <div className="w-full max-w-[1600px] mx-auto px-3.5 sm:px-6 py-2.5 flex items-center justify-between gap-2.5">
               <div className="flex items-center gap-2.5 min-w-0">
                 <button
@@ -1395,7 +1402,7 @@ export function ReceiptLedgerApp({
       </div>
 
       {/* Mobile Sticky Bottom Action Bar (safe-area aware) */}
-      <div className="sm:hidden fixed bottom-0 left-0 right-0 z-20 bg-white/95 backdrop-blur-sm border-t border-[var(--border-subtle)] pt-2.5 pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] pb-[max(0.625rem,env(safe-area-inset-bottom,0px))]">
+      <div className="sm:hidden fixed bottom-0 left-0 right-0 z-20 bg-white border-t border-[var(--border-subtle)] pt-2.5 pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] pb-[max(0.625rem,env(safe-area-inset-bottom,0px))]">
         <button
           type="button"
           onClick={() => setUploadOpen(true)}

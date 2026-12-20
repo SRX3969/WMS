@@ -80,6 +80,13 @@
 html {
   scroll-padding-top: 4.5rem;
   scroll-padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+  scrollbar-gutter: stable;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
 }
 
 body {
@@ -269,6 +276,13 @@ dialog:not(.Drawer)[open]:where(:not([data-closing]))::backdrop {
   @media (min-width: 640px) {
     .table-wrapper {
       max-block-size: min(680px, 74dvh);
+      overscroll-behavior: contain;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .table-wrapper {
+        scroll-behavior: smooth;
+      }
     }
   }
 
