@@ -1,5 +1,11 @@
 import { v } from "convex/values";
-import { mutation, query, QueryCtx, MutationCtx } from "./_generated/server";
+import {
+  internalMutation,
+  mutation,
+  query,
+  QueryCtx,
+  MutationCtx,
+} from "./_generated/server";
 import { Doc, Id } from "./_generated/dataModel";
 import {
   generateSessionToken,
@@ -7,6 +13,7 @@ import {
   hashToken,
   verifyPassword,
 } from "./lib/authUtils";
+import { buildSearchText, formatIstFromEpochMs } from "./lib/receiptNormalize";
 
 const SESSION_DURATION_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
 
@@ -325,5 +332,96 @@ export const seedCompanyUser = mutation({
       active: true,
       createdAt: Date.now(),
     });
+  },
+});
+
+export const renameUsername = internalMutation({
+  args: {
+    oldUsername: v.string(),
+    newUsername: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const oldUsername = args.oldUsername.trim().toLowerCase();
+    const newUsername = args.newUsername.trim().toLowerCase();
+    if (!oldUsername || newUsername.length < 3) {
+      throw new Error("Both usernames must be valid (min 3 characters).");
+    }
+    if (oldUsername === newUsername) {
+      return { updatedUser: false, updatedReceipts: 0 };
+    }
+
+    const user = await ctx.db
+      .query("users")
+      .withIndex("by_username", (q) => q.eq("username", oldUsername))
+      .unique();
+    if (!user) {
+      throw new Error(`User "${oldUsername}" not found.`);
+    }
+
+    const collision = await ctx.db
+      .query("users")
+      .withIndex("by_username", (q) => q.eq("username", newUsername))
+      .unique();
+    if (collision) {
+      throw new Error(`Username "${newUsername}" already exists.`);
+    }
+
+    await ctx.db.patch("users", user._id, { username: newUsername });
+
+    const receipts = await ctx.db
+      .query("receipts")
+      .withIndex("by_uploadedBy_createdAt", (q) =>
+        q.eq("uploadedBy", user._id)
+      )
+      .collect();
+
+    let updatedReceipts = 0;
+    for (const row of receipts) {
+      const uploadIst = formatIstFromEpochMs(row.createdAt);
+      const uploadedByName = row.uploadedByName ?? user.displayName;
+      const uploadDate = row.uploadDate ?? uploadIst.iso;
+      const uploadDateDisplay = row.uploadDateDisplay ?? uploadIst.display;
+      const uploadTime = row.uploadTime ?? uploadIst.hhmmss;
+      const uploadTimeDisplay = row.uploadTimeDisplay ?? uploadIst.timeDisplay;
+
+      const searchText = buildSearchText([
+        row.customerName,
+        row.amount,
+        row.amountFormatted,
+        row.receiptDate,
+        row.receiptDateDisplay,
+        row.receiptTime,
+        row.receiptTimeDisplay,
+        uploadDate,
+        uploadDateDisplay,
+        uploadTime,
+        uploadTimeDisplay,
+        row.accountNo,
+        row.receiptNo,
+        row.statusBadge,
+        row.loanNo,
+        row.utr,
+        row.utr ? `utr:${row.utr}` : undefined,
+        row.pingDateDisplay,
+        row.notes,
+        newUsername,
+        uploadedByName,
+        row.collectorName,
+        row.collectionType,
+        row.collectionMode,
+      ]);
+
+      await ctx.db.patch("receipts", row._id, {
+        uploadedByUsername: newUsername,
+        searchText,
+      });
+      updatedReceipts++;
+    }
+
+    return {
+      updatedUser: true,
+      userId: user._id,
+      updatedReceipts,
+    };
   },
 });

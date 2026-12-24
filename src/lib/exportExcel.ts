@@ -35,7 +35,13 @@ export async function exportReceiptsToExcel(
 
   const dataRows = items.map((r, index) => {
     const lan = r.receiptType === "loan" ? r.loanNo ?? "" : r.accountNo ?? "";
-    const refNo = r.receiptType === "loan" ? r.utr ?? "" : r.receiptNo ?? "";
+    const cleanUtr = (r.utr ?? "").trim().replace(/^utr\s*[:\-]?\s*/i, "");
+    const refNo =
+      r.receiptType === "loan"
+        ? cleanUtr
+          ? `UTR: ${cleanUtr}`
+          : ""
+        : r.receiptNo ?? "";
 
     return [
       { type: Number, value: index + 1 },

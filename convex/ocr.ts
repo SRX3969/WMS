@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { action } from "./_generated/server";
 import { internal } from "./_generated/api";
+import { normalizeUtr } from "./lib/receiptNormalize";
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
@@ -199,7 +200,7 @@ export const extractReceiptFromImage = action({
           receiptNo: str("receiptNo"),
           statusBadge: str("statusBadge"),
           loanNo: str("loanNo"),
-          utr: str("utr"),
+          utr: normalizeUtr(str("utr")) ?? "",
           pingDate: pingDate || (receiptType === "loan" ? date : ""),
         },
       };

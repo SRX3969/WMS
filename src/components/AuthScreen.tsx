@@ -141,7 +141,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   className="field-input"
-                  placeholder="wmsfinserve"
+                  placeholder="wmsfinserv"
                   enterKeyHint="next"
                 />
                 <p className="field-error-msg">

@@ -242,6 +242,14 @@ export function buildSearchText(parts: Array<string | number | undefined>): stri
     .join(" ");
 }
 
+export function normalizeUtr(raw: string | undefined): string | undefined {
+  const cleaned = (raw ?? "")
+    .trim()
+    .replace(/^utr\s*[:\-]?\s*/i, "")
+    .trim();
+  return cleaned || undefined;
+}
+
 function normToken(value: string | undefined): string {
   return (value ?? "").trim().replace(/\s+/g, " ").toLowerCase();
 }
@@ -268,7 +276,7 @@ export function computeReceiptDedupeKey(params: {
   if (params.receiptType === "collector") {
     base.push(normToken(params.accountNo), normToken(params.receiptNo));
   } else {
-    base.push(normToken(params.loanNo), normToken(params.utr));
+    base.push(normToken(params.loanNo), normToken(normalizeUtr(params.utr)));
   }
 
   return base.join("|");

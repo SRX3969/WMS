@@ -8,6 +8,7 @@ import {
   formatIstFromEpochMs,
   normalizeDate,
   normalizeTime,
+  normalizeUtr,
   parseAmount,
   toIstTimestampMs,
 } from "./lib/receiptNormalize";
@@ -153,7 +154,7 @@ export const createReceipt = mutation({
       if (!args.loanNo?.trim()) {
         throw new Error("Loan No is required for Online Payments.");
       }
-      if (!args.utr?.trim()) {
+      if (!normalizeUtr(args.utr)) {
         throw new Error("UTR is required for Online Payments.");
       }
       const pingRaw = args.pingDate?.trim() || args.date.trim();
@@ -174,7 +175,8 @@ export const createReceipt = mutation({
     const receiptNo = args.receiptNo?.trim() || undefined;
     const statusBadge = args.statusBadge?.trim() || undefined;
     const loanNo = args.loanNo?.trim() || undefined;
-    const utr = args.utr?.trim() || undefined;
+    const utr =
+      args.receiptType === "loan" ? normalizeUtr(args.utr) : undefined;
     const notes = args.notes?.trim() || undefined;
 
     const dedupeKey = computeReceiptDedupeKey({
@@ -221,6 +223,7 @@ export const createReceipt = mutation({
       statusBadge,
       loanNo,
       utr,
+      utr ? `utr:${utr}` : undefined,
       pingDateDisplay,
       notes,
       user.username,
@@ -343,7 +346,7 @@ export const updateReceipt = mutation({
       if (!args.loanNo?.trim()) {
         throw new Error("Loan No is required for Online Payments.");
       }
-      if (!args.utr?.trim()) {
+      if (!normalizeUtr(args.utr)) {
         throw new Error("UTR is required for Online Payments.");
       }
       const pingRaw = args.pingDate?.trim() || args.date.trim();
@@ -361,7 +364,7 @@ export const updateReceipt = mutation({
     const loanNo =
       args.receiptType === "loan" ? args.loanNo?.trim() || undefined : undefined;
     const utr =
-      args.receiptType === "loan" ? args.utr?.trim() || undefined : undefined;
+      args.receiptType === "loan" ? normalizeUtr(args.utr) : undefined;
     const notes = args.notes?.trim() || undefined;
 
     const timestampMs = toIstTimestampMs(
@@ -422,6 +425,7 @@ export const updateReceipt = mutation({
       statusBadge,
       loanNo,
       utr,
+      utr ? `utr:${utr}` : undefined,
       pingDateDisplay,
       notes,
       existing.uploadedByUsername,
@@ -785,12 +789,13 @@ export const checkDuplicateReceipt = query({
       return { isDuplicate: false as const };
     }
 
+    const normalizedUtr = normalizeUtr(args.utr);
     if (args.receiptType === "collector") {
       if (!args.accountNo?.trim() || !args.receiptNo?.trim()) {
         return { isDuplicate: false as const };
       }
     } else {
-      if (!args.loanNo?.trim() || !args.utr?.trim()) {
+      if (!args.loanNo?.trim() || !normalizedUtr) {
         return { isDuplicate: false as const };
       }
     }
@@ -813,7 +818,7 @@ export const checkDuplicateReceipt = query({
         accountNo: args.accountNo,
         receiptNo: args.receiptNo,
         loanNo: args.loanNo,
-        utr: args.utr,
+        utr: normalizedUtr,
       });
 
       const match = await findDuplicateReceipt(ctx, dedupeKey, timestampMs);
